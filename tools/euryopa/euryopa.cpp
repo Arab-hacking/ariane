@@ -2277,7 +2277,7 @@ LoadGame(void)
 		int n = ModloaderGetAdditions(entries, 256);
 		RefreshCdImageMappings();
 		for(int i = 0; i < n; i++){
-			if(strcmp(entries[i].type, "IPL") == 0){
+			if(!gameIsReVC && strcmp(entries[i].type, "IPL") == 0){
 				FileLoader::currentFile = NewGameFile((char*)entries[i].logicalPath);
 				FileLoader::LoadScene(entries[i].logicalPath);
 			}

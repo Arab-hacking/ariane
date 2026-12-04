@@ -1071,6 +1071,8 @@ struct DatDesc
 char *LoadLine(FILE *f);
 void LoadLevel(const char *filename);
 void LoadReVCWorld(void);
+bool ReadReVCBpcModel(const char *name, std::vector<uint8> &data);
+bool ReadReVCBpcTextureByName(const char *requestedName, std::vector<uint8> &data, std::string &name);
 void LoadObjectTypes(const char *filename);
 void LoadScene(const char *filename, bool loadRelatedStreaming = true);
 int GetLoadedSceneCount(void);

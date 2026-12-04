@@ -297,7 +297,9 @@ project "euryopa"
 		links { "dwmapi" }
 	filter {}
 	includedirs { "tools/euryopa" }
-	files { "tools/euryopa/minilzo/minilzo.c", "tools/euryopa/miniz/miniz_tinfl.c" }
+	files { "tools/euryopa/minilzo/minilzo.c", "tools/euryopa/miniz/miniz_tinfl.c",
+	        "tools/euryopa/revc/third_party/astc_decomp.cpp",
+	        "tools/euryopa/revc/third_party/stb_dxt.cpp" }
 	removeplatforms { "*null" }
 	removeplatforms { "ps2" }
 

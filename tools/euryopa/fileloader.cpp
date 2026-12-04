@@ -1022,7 +1022,6 @@ LoadCollisionFile(const char *path)
 }
 
 static bool haveFinishedDefinitions;
-static bool haveLoadedModloaderDefinitionAdditions;
 
 static bool
 HasExtension(const std::string &path, const char *extension)
@@ -1075,8 +1074,6 @@ CollectFilesRecursive(const std::string &directory, const char *extension,
 #endif
 }
 
-static void LoadModloaderDefinitionAdditions(void);
-
 struct ReVCZipEntry {
 	std::string name;
 	uint16 method;
@@ -1086,6 +1083,25 @@ struct ReVCZipEntry {
 	uint64 uncompressedSize;
 	uint64 localHeaderOffset;
 };
+
+struct ReVCBpcAsset {
+	std::string archivePath;
+	bool encrypted;
+	ReVCZipEntry entry;
+};
+
+static std::map<std::string, ReVCBpcAsset> revcBpcModels;
+static std::map<std::string, ReVCBpcAsset> revcBpcTextureByName;
+
+static void
+ApplyReVCBpcXor(uint64 offset, unsigned char *data, size_t size)
+{
+	static const unsigned char key[20] = {
+		'1','c','K','1','a','5','U','F','2','t','U','8','*','G','2','l','W','#','&','%'
+	};
+	for(size_t i = 0; i < size; i++)
+		data[i] ^= key[(offset + i) % sizeof(key)];
+}
 
 static uint16
 ReadLE16(const unsigned char *p)
@@ -1145,9 +1161,11 @@ NormalizeZipPath(const std::string &path)
 }
 
 static bool
-ReadReVCCommonZip(std::vector<ReVCZipEntry> &entries)
+ReadReVCBpcArchive(std::vector<ReVCZipEntry> &entries, const char *archivePath,
+                  bool allowXor, bool *outXor)
 {
-	FILE *file = fopen_ci("custom/common.zip", "rb");
+	if(outXor) *outXor = false;
+	FILE *file = fopen_ci(archivePath, "rb");
 	if(file == nil)
 		return false;
 	uint64 archiveSize = ZipFileSize(file);
@@ -1158,14 +1176,24 @@ ReadReVCCommonZip(std::vector<ReVCZipEntry> &entries)
 	   fread(tail.data(), 1, tail.size(), file) != tail.size()){
 		fclose(file); return false;
 	}
+	bool useXor = false;
 	size_t eocd = tail.size();
-	for(size_t i = tail.size() - 22 + 1; i-- > 0;){
-		if(ReadLE32(&tail[i]) != 0x06054B50)
-			continue;
-		uint16 commentSize = ReadLE16(&tail[i + 20]);
-		if(i + 22 + commentSize == tail.size()) { eocd = i; break; }
+	auto findEocd = [&tail](size_t &found) {
+		found = tail.size();
+		for(size_t i = tail.size() - 22 + 1; i-- > 0;){
+			if(ReadLE32(&tail[i]) != 0x06054B50) continue;
+			uint16 commentSize = ReadLE16(&tail[i + 20]);
+			if(i + 22 + commentSize == tail.size()) { found = i; return true; }
+		}
+		return false;
+	};
+	if(!findEocd(eocd) && allowXor){
+		ApplyReVCBpcXor(archiveSize - tailSize, tail.data(), tail.size());
+		useXor = true;
+		if(!findEocd(eocd)) { fclose(file); return false; }
 	}
 	if(eocd == tail.size()) { fclose(file); return false; }
+	if(outXor) *outXor = useXor;
 	uint64 centralSize = ReadLE32(&tail[eocd + 12]);
 	uint64 centralOffset = ReadLE32(&tail[eocd + 16]);
 	uint64 entryCount = ReadLE16(&tail[eocd + 10]);
@@ -1179,14 +1207,18 @@ ReadReVCCommonZip(std::vector<ReVCZipEntry> &entries)
 		uint64 eocdAbsolute = archiveSize - tailSize + eocd;
 		if(eocdAbsolute < 20 || !SeekZipFile(file, eocdAbsolute - 20)) { fclose(file); return false; }
 		unsigned char locator[20];
-		if(fread(locator, 1, sizeof(locator), file) != sizeof(locator) ||
-		   ReadLE32(locator) != 0x07064B50 || ReadLE32(locator + 4) != 0 ||
+		if(fread(locator, 1, sizeof(locator), file) != sizeof(locator)){ fclose(file); return false; }
+		if(useXor) ApplyReVCBpcXor(eocdAbsolute - 20, locator, sizeof(locator));
+		if(ReadLE32(locator) != 0x07064B50 || ReadLE32(locator + 4) != 0 ||
 		   ReadLE32(locator + 16) != 1){ fclose(file); return false; }
 		uint64 zip64Offset = ReadLE64(locator + 8);
 		unsigned char zip64End[56];
 		if(!SeekZipFile(file, zip64Offset) ||
-		   fread(zip64End, 1, sizeof(zip64End), file) != sizeof(zip64End) ||
-		   ReadLE32(zip64End) != 0x06064B50 || ReadLE64(zip64End + 4) < 44 ||
+		   fread(zip64End, 1, sizeof(zip64End), file) != sizeof(zip64End)){
+			fclose(file); return false;
+		}
+		if(useXor) ApplyReVCBpcXor(zip64Offset, zip64End, sizeof(zip64End));
+		if(ReadLE32(zip64End) != 0x06064B50 || ReadLE64(zip64End + 4) < 44 ||
 		   ReadLE32(zip64End + 16) != 0 || ReadLE32(zip64End + 20) != 0 ||
 		   ReadLE64(zip64End + 24) != ReadLE64(zip64End + 32)){
 			fclose(file); return false;
@@ -1198,16 +1230,18 @@ ReadReVCCommonZip(std::vector<ReVCZipEntry> &entries)
 	         ReadLE16(&tail[eocd + 8]) != ReadLE16(&tail[eocd + 10])){
 		fclose(file); return false;
 	}
-	if(entryCount > 20000 || centralOffset > archiveSize ||
+	if(entryCount > 250000 || centralOffset > archiveSize ||
 	   centralSize > archiveSize - centralOffset || !SeekZipFile(file, centralOffset)){
 		fclose(file); return false;
 	}
 	uint64 centralEnd = centralOffset + centralSize;
+	uint64 centralPos = centralOffset;
 	for(uint64 i = 0; i < entryCount; i++){
 		unsigned char header[46];
-		if(fread(header, 1, sizeof(header), file) != sizeof(header) ||
-		   ReadLE32(header) != 0x02014B50)
-			break;
+		if(fread(header, 1, sizeof(header), file) != sizeof(header)) break;
+		if(useXor) ApplyReVCBpcXor(centralPos, header, sizeof(header));
+		centralPos += sizeof(header);
+		if(ReadLE32(header) != 0x02014B50) break;
 		uint16 nameSize = ReadLE16(header + 28);
 		uint16 extraSize = ReadLE16(header + 30);
 		uint16 commentSize = ReadLE16(header + 32);
@@ -1221,10 +1255,14 @@ ReadReVCCommonZip(std::vector<ReVCZipEntry> &entries)
 		entry.localHeaderOffset = ReadLE32(header + 42);
 		std::vector<char> name(nameSize + 1, '\0');
 		std::vector<unsigned char> extra(extraSize);
-		if((nameSize && fread(name.data(), 1, nameSize, file) != nameSize) ||
-		   (extraSize && fread(extra.data(), 1, extraSize, file) != extraSize))
-			break;
+		if(nameSize && fread(name.data(), 1, nameSize, file) != nameSize) break;
+		if(useXor && nameSize) ApplyReVCBpcXor(centralPos, (unsigned char*)name.data(), nameSize);
+		centralPos += nameSize;
+		if(extraSize && fread(extra.data(), 1, extraSize, file) != extraSize) break;
+		if(useXor && extraSize) ApplyReVCBpcXor(centralPos, extra.data(), extraSize);
+		centralPos += extraSize;
 		if(commentSize && fseek(file, commentSize, SEEK_CUR) != 0) break;
+		centralPos += commentSize;
 		if(diskStart != 0 && diskStart != 0xFFFF) continue;
 		bool needUncompressed = entry.uncompressedSize == 0xFFFFFFFF;
 		bool needCompressed = entry.compressedSize == 0xFFFFFFFF;
@@ -1254,10 +1292,10 @@ ReadReVCCommonZip(std::vector<ReVCZipEntry> &entries)
 		}
 		entry.name.assign(name.data(), nameSize);
 		std::string normalized = NormalizeZipPath(entry.name);
-		if((normalized.compare(0, 10, "data/maps/") == 0 ||
-		    normalized == "data/peds.ide" || normalized == "data/vehicles.ide" ||
-		    normalized == "data/weapons.ide") &&
-		   (HasExtension(normalized, ".ide") || HasExtension(normalized, ".ipl")))
+		if(((normalized.compare(0, 5, "data/") == 0 || normalized.compare(0, 5, "maps/") == 0) &&
+		    (HasExtension(normalized, ".ide") || HasExtension(normalized, ".ipl"))) ||
+		   normalized == "data/config.dat" || normalized == "data/texdb.dat" ||
+		   HasExtension(normalized, ".mod") || HasExtension(normalized, ".btx"))
 			entries.push_back(entry);
 		uint64 position = 0;
 #ifdef _WIN32
@@ -1289,19 +1327,21 @@ ReVCZipCrc32(const unsigned char *data, size_t size)
 }
 
 static bool
-ExtractReVCZipEntry(const ReVCZipEntry &entry, std::vector<unsigned char> &output)
+ExtractReVCBpcEntry(const ReVCZipEntry &entry, std::vector<unsigned char> &output,
+                    const char *archivePath, bool useXor)
 {
-	const size_t maxMapFileSize = 64u * 1024u * 1024u;
+	const size_t maxMapFileSize = 256u * 1024u * 1024u;
 	if((entry.flags & 1) != 0 || entry.uncompressedSize > maxMapFileSize ||
 	   entry.compressedSize > maxMapFileSize)
 		return false;
-	FILE *file = fopen_ci("custom/common.zip", "rb");
+	FILE *file = fopen_ci(archivePath, "rb");
 	if(file == nil)
 		return false;
 	if(!SeekZipFile(file, entry.localHeaderOffset)){ fclose(file); return false; }
 	unsigned char header[30];
-	if(fread(header, 1, sizeof(header), file) != sizeof(header) ||
-	   ReadLE32(header) != 0x04034B50){ fclose(file); return false; }
+	if(fread(header, 1, sizeof(header), file) != sizeof(header)){ fclose(file); return false; }
+	if(useXor) ApplyReVCBpcXor(entry.localHeaderOffset, header, sizeof(header));
+	if(ReadLE32(header) != 0x04034B50){ fclose(file); return false; }
 	uint16 nameSize = ReadLE16(header + 26);
 	uint16 extraSize = ReadLE16(header + 28);
 	uint64 dataOffset = entry.localHeaderOffset + 30 + nameSize + extraSize;
@@ -1312,6 +1352,8 @@ ExtractReVCZipEntry(const ReVCZipEntry &entry, std::vector<unsigned char> &outpu
 	if(!compressed.empty() && fread(compressed.data(), 1, compressed.size(), file) != compressed.size()){
 		fclose(file); return false;
 	}
+	if(useXor && !compressed.empty())
+		ApplyReVCBpcXor(dataOffset, compressed.data(), compressed.size());
 	fclose(file);
 	output.resize(entry.uncompressedSize);
 	if(output.empty())
@@ -1327,117 +1369,408 @@ ExtractReVCZipEntry(const ReVCZipEntry &entry, std::vector<unsigned char> &outpu
 	return decoded == output.size() && ReVCZipCrc32(output.data(), output.size()) == entry.crc32;
 }
 
+
+static std::string
+ReVCBpcStem(const std::string &name)
+{
+	std::string normalized = NormalizeZipPath(name);
+	size_t slash = normalized.find_last_of('/');
+	size_t dot = normalized.find_last_of('.');
+	if(dot != std::string::npos && (slash == std::string::npos || dot > slash))
+		normalized.resize(dot);
+	return normalized;
+}
+
+static std::string
+ReVCBpcTextureName(const std::string &path)
+{
+	std::string key=ReVCBpcStem(path);
+	size_t slash=key.find_last_of('/'); if(slash!=std::string::npos) key.erase(0,slash+1);
+	size_t dot=key.find_last_of('.');
+	if(dot!=std::string::npos){
+		std::string ext=key.substr(dot+1);
+		if(ext=="png" || ext=="jpg" || ext=="jpeg" || ext=="bmp" || ext=="tga" || ext=="dds")
+			key.resize(dot);
+	}
+	return key;
+}
+
+static void
+IndexReVCBpcTextureName(const std::string &name, const ReVCBpcAsset &asset)
+{
+	if(name.empty()) return;
+	if(revcBpcTextureByName.find(name)==revcBpcTextureByName.end())
+		revcBpcTextureByName[name]=asset;
+	if(name.size()>31){
+		std::string alias=name.substr(0,31);
+		if(revcBpcTextureByName.find(alias)==revcBpcTextureByName.end())
+			revcBpcTextureByName[alias]=asset;
+	}
+}
+
+static void
+IndexReVCBpcAssets(const std::string &archivePath, bool encrypted,
+                   const std::vector<ReVCZipEntry> &entries)
+{
+	for(size_t i = 0; i < entries.size(); i++){
+		std::string normalized = NormalizeZipPath(entries[i].name);
+		ReVCBpcAsset asset;
+		asset.archivePath = archivePath;
+		asset.encrypted = encrypted;
+		asset.entry = entries[i];
+		if(HasExtension(normalized, ".mod")){
+			std::string key = ReVCBpcStem(normalized);
+			size_t slash = key.find_last_of('/');
+			if(slash != std::string::npos) key.erase(0, slash+1);
+			if(revcBpcModels.find(key) == revcBpcModels.end())
+				revcBpcModels[key] = asset;
+		}else if(HasExtension(normalized, ".btx")){
+			std::string textureName = ReVCBpcTextureName(normalized);
+			IndexReVCBpcTextureName(textureName, asset);
+		}
+	}
+}
+
+static std::string
+FindReVCBpcPath(const std::string &relative, bool textureDb)
+{
+	std::vector<std::string> candidates;
+	std::string rel = relative;
+	for(size_t i = 0; i < rel.size(); i++) if(rel[i] == '\\') rel[i] = '/';
+	while(rel.compare(0, 2, "./") == 0) rel.erase(0, 2);
+	if(rel.empty() || rel[0] == '/' || rel.find("../") != std::string::npos || rel.find(':') != std::string::npos)
+		return std::string();
+	if(textureDb){
+		std::string base = rel;
+		const char *suffixes[] = {".astc.bpc.tmb", ".etc2.bpc.tmb", ".dxt.bpc.tmb", ".pvrtc.bpc.tmb", ".bpc.tmb", ".astc.bpc", ".etc2.bpc", ".dxt.bpc", ".pvrtc.bpc", ".bpc", ".tmb"};
+		for(size_t s = 0; s < sizeof(suffixes)/sizeof(suffixes[0]); s++){
+			std::string suff(suffixes[s]);
+			if(base.size() >= suff.size() && NormalizeZipPath(base.substr(base.size()-suff.size())) == suff){
+				base.resize(base.size()-suff.size()); break;
+			}
+		}
+		std::vector<std::string> suffixOrder = {".astc.bpc", ".etc2.bpc", ".dxt.bpc", ".pvrtc.bpc", ".bpc"};
+		for(size_t i = 0; i < suffixOrder.size(); i++){
+			if(base.compare(0, 4, "zip/") == 0){
+				candidates.push_back(base + suffixOrder[i]);
+				candidates.push_back("custom/" + base + suffixOrder[i]);
+			}else{
+				candidates.push_back("zip/" + base + suffixOrder[i]);
+				candidates.push_back("custom/zip/" + base + suffixOrder[i]);
+				candidates.push_back(base + suffixOrder[i]);
+				candidates.push_back("custom/" + base + suffixOrder[i]);
+			}
+		}
+	}else{
+		if(rel.compare(0, 4, "zip/") == 0){
+			candidates.push_back(rel);
+			candidates.push_back("custom/" + rel);
+		}else{
+			candidates.push_back("zip/" + rel);
+			candidates.push_back("custom/zip/" + rel);
+		}
+		candidates.push_back(rel);
+		candidates.push_back("custom/" + rel);
+		if(rel.compare(0, 5, "mesh/") != 0){
+			candidates.push_back("zip/mesh/" + rel);
+			candidates.push_back("custom/zip/mesh/" + rel);
+		}
+	}
+	for(size_t i = 0; i < candidates.size(); i++){
+		FILE *f = fopen_ci(candidates[i].c_str(), "rb");
+		if(f){ fclose(f); return candidates[i]; }
+	}
+	return std::string();
+}
+
+static std::string
+FindReVCBpcTmbPath(const std::string &relative)
+{
+	std::string base=relative;
+	for(size_t i=0; i<base.size(); i++) if(base[i]=='\\') base[i]='/';
+	const char *suffixes[]={".astc.bpc.tmb", ".etc2.bpc.tmb", ".dxt.bpc.tmb", ".pvrtc.bpc.tmb", ".bpc.tmb", ".tmb"};
+	for(size_t i=0; i<sizeof(suffixes)/sizeof(suffixes[0]); i++){
+		std::string suff=suffixes[i];
+		if(base.size()>=suff.size() && NormalizeZipPath(base.substr(base.size()-suff.size()))==suff){
+			base.resize(base.size()-suff.size()); break;
+		}
+	}
+	std::vector<std::string> candidates;
+	const char *formats[]={".astc.bpc.tmb", ".etc2.bpc.tmb", ".dxt.bpc.tmb", ".pvrtc.bpc.tmb", ".bpc.tmb"};
+	for(size_t i=0; i<sizeof(formats)/sizeof(formats[0]); i++){
+		if(base.compare(0,4,"zip/")==0){
+			candidates.push_back(base+formats[i]);
+			candidates.push_back("custom/"+base+formats[i]);
+		}else{
+			candidates.push_back("zip/"+base+formats[i]);
+			candidates.push_back("custom/zip/"+base+formats[i]);
+			candidates.push_back(base+formats[i]);
+			candidates.push_back("custom/"+base+formats[i]);
+		}
+	}
+	for(size_t i=0; i<candidates.size(); i++){
+		FILE *f=fopen_ci(candidates[i].c_str(),"rb");
+		if(f){ fclose(f); return candidates[i]; }
+	}
+	return std::string();
+}
+
+static std::string
+StripAllReVCBpcExtensions(const std::string &raw)
+{
+	std::string path=NormalizeZipPath(raw);
+	size_t slash=path.find_last_of('/');
+	size_t dot=path.find('.', slash==std::string::npos ? 0 : slash+1);
+	if(dot!=std::string::npos) path.resize(dot);
+	return path;
+}
+
+static void
+PairReVCBpcTextureEntries(const std::string &fullPath, bool fullXor,
+                          const std::vector<ReVCZipEntry> &fullEntries,
+                          const std::vector<ReVCZipEntry> &tmbEntries)
+{
+	std::map<std::string, ReVCBpcAsset> fullByName, fullByStem;
+	for(size_t i=0; i<fullEntries.size(); i++){
+		if(!HasExtension(fullEntries[i].name,".btx")) continue;
+		ReVCBpcAsset src;
+		src.archivePath=fullPath; src.encrypted=fullXor; src.entry=fullEntries[i];
+		std::string path=NormalizeZipPath(fullEntries[i].name);
+		fullByName[path]=src;
+		std::string stem=ReVCBpcStem(path);
+		size_t slash=stem.find_last_of('/'); if(slash!=std::string::npos) stem.erase(0,slash+1);
+		if(fullByStem.find(stem)==fullByStem.end()) fullByStem[stem]=src;
+	}
+	for(size_t i=0; i<tmbEntries.size(); i++){
+		if(!HasExtension(tmbEntries[i].name,".btx")) continue;
+		std::string texturePath=StripAllReVCBpcExtensions(tmbEntries[i].name);
+		if(texturePath.empty()) continue;
+		ReVCBpcAsset asset;
+		std::map<std::string, ReVCBpcAsset>::const_iterator found=fullByName.find(texturePath+".btx");
+		if(found!=fullByName.end())
+			asset=found->second;
+		else{
+			std::string stem=ReVCBpcStem(tmbEntries[i].name);
+			size_t slash=stem.find_last_of('/'); if(slash!=std::string::npos) stem.erase(0,slash+1);
+			std::map<std::string, ReVCBpcAsset>::const_iterator byStem=fullByStem.find(stem);
+			if(byStem==fullByStem.end()) continue;
+			asset=byStem->second;
+		}
+		std::string key=ReVCBpcTextureName(tmbEntries[i].name);
+		IndexReVCBpcTextureName(key,asset);
+	}
+}
+
+static std::vector<std::string>
+ReadReVCManifestEntries(const std::vector<unsigned char> &bytes, const char *directive)
+{
+	std::vector<std::string> paths;
+	if(bytes.empty()) return paths;
+	std::string want = directive;
+	for(size_t i = 0; i < want.size(); i++) want[i] = (char)toupper((unsigned char)want[i]);
+	size_t pos = 0;
+	while(pos < bytes.size()){
+		size_t end = pos;
+		while(end < bytes.size() && bytes[end] != '\n') end++;
+		std::string line((const char*)&bytes[pos], end-pos);
+		pos = end + (end < bytes.size());
+		for(size_t i=0; i<line.size(); i++){
+			if(line[i]=='#' || line[i]==';' || (line[i]=='/' && i+1<line.size() && line[i+1]=='/')){ line.resize(i); break; }
+		}
+		size_t first=line.find_first_not_of(" \t\r");
+		if(first==std::string::npos) continue;
+		size_t sep=line.find_first_of(" \t\r", first);
+		std::string key=line.substr(first, sep==std::string::npos ? std::string::npos : sep-first);
+		for(size_t i=0; i<key.size(); i++) key[i]=(char)toupper((unsigned char)key[i]);
+		if(key=="EXIT") break;
+		if(key!=want || sep==std::string::npos) continue;
+		size_t arg=line.find_first_not_of(" \t\r", sep);
+		if(arg==std::string::npos) continue;
+		std::string path=line.substr(arg);
+		if(!path.empty() && path[0]=='\"'){
+			size_t close=path.find('\"',1);
+			if(close==std::string::npos) continue;
+			path=path.substr(1,close-1);
+		}else{
+			size_t ws=path.find_first_of(" \t\r;");
+			if(ws!=std::string::npos) path.resize(ws);
+		}
+		if(path.empty() || path[0]=='/' || path.find("..")!=std::string::npos || path.find(':')!=std::string::npos) continue;
+		paths.push_back(path);
+	}
+	return paths;
+}
+
+
+static std::vector<ReVCZipEntry>
+OrderReVCWorldEntries(const std::vector<ReVCZipEntry> &entries,
+                      const std::vector<unsigned char> &config, const char *directive)
+{
+	std::vector<ReVCZipEntry> ordered;
+	std::vector<std::string> paths = ReadReVCManifestEntries(config, directive);
+	std::set<std::string> emitted;
+	for(size_t i = 0; i < paths.size(); i++){
+		std::string key = NormalizeZipPath(paths[i]);
+		if(key.compare(0, 6, "maps/") == 0) key = "data/" + key;
+			for(size_t e = 0; e < entries.size(); e++){
+			std::string entryKey = NormalizeZipPath(entries[e].name);
+			if(entryKey.compare(0, 5, "maps/") == 0) entryKey = "data/" + entryKey;
+			if(entryKey == key && emitted.insert(key).second){
+				ordered.push_back(entries[e]);
+				break;
+			}
+		}
+	}
+	if(ordered.empty()){
+		for(size_t e = 0; e < entries.size(); e++)
+			if(HasExtension(entries[e].name, directive[0] == 'I' && directive[1] == 'D' ? ".ide" : ".ipl"))
+				ordered.push_back(entries[e]);
+	}
+	return ordered;
+}
+
+static bool
+ReadReVCBpcAsset(const ReVCBpcAsset &asset, std::vector<unsigned char> &data)
+{
+	return ExtractReVCBpcEntry(asset.entry, data, asset.archivePath.c_str(), asset.encrypted);
+}
+
+bool
+ReadReVCBpcModel(const char *name, std::vector<unsigned char> &data)
+{
+	if(!name || !name[0]) return false;
+	std::string key = NormalizeZipPath(name);
+	std::map<std::string, ReVCBpcAsset>::const_iterator it = revcBpcModels.find(key);
+	return it != revcBpcModels.end() && ReadReVCBpcAsset(it->second, data);
+}
+
+
+bool
+ReadReVCBpcTextureByName(const char *requestedName, std::vector<unsigned char> &data, std::string &name)
+{
+	if(!requestedName || !requestedName[0]) return false;
+	std::string key = ReVCBpcTextureName(requestedName);
+	std::map<std::string, ReVCBpcAsset>::const_iterator it = revcBpcTextureByName.find(key);
+	if(it == revcBpcTextureByName.end()) return false;
+	name = key;
+	return ReadReVCBpcAsset(it->second, data);
+}
+
+
+static void
+IndexReVCBpcManifests(const std::string &commonPath, bool commonXor,
+                      const std::vector<ReVCZipEntry> &commonEntries)
+{
+	std::vector<unsigned char> config, texdb;
+	for(size_t i=0; i<commonEntries.size(); i++){
+		std::string key=NormalizeZipPath(commonEntries[i].name);
+		if(key=="data/config.dat") ExtractReVCBpcEntry(commonEntries[i], config, commonPath.c_str(), commonXor);
+		else if(key=="data/texdb.dat") ExtractReVCBpcEntry(commonEntries[i], texdb, commonPath.c_str(), commonXor);
+	}
+	std::vector<std::string> archivePaths=ReadReVCManifestEntries(config,"CDIMAGE");
+	for(size_t i=0; i<archivePaths.size(); i++){
+		std::string path=FindReVCBpcPath(archivePaths[i], false);
+		if(path.empty()) continue;
+		std::vector<ReVCZipEntry> entries;
+		bool encrypted=false;
+		if(ReadReVCBpcArchive(entries, path.c_str(), true, &encrypted))
+			IndexReVCBpcAssets(path, encrypted, entries);
+	}
+	std::vector<std::string> texturePaths=ReadReVCManifestEntries(texdb,"TEXDB");
+	for(size_t i=0; i<texturePaths.size(); i++){
+		std::string path=FindReVCBpcPath(texturePaths[i], true);
+		if(path.empty()) continue;
+		std::vector<ReVCZipEntry> entries;
+		bool encrypted=false;
+		if(ReadReVCBpcArchive(entries, path.c_str(), true, &encrypted)){
+			IndexReVCBpcAssets(path, encrypted, entries);
+			std::string tmbPath=FindReVCBpcTmbPath(texturePaths[i]);
+			if(!tmbPath.empty()){
+				std::vector<ReVCZipEntry> tmbEntries;
+				if(ReadReVCBpcArchive(tmbEntries,tmbPath.c_str(),true,nil))
+					PairReVCBpcTextureEntries(path,encrypted,entries,tmbEntries);
+			}
+		}
+	}
+	IndexReVCBpcAssets(commonPath, commonXor, commonEntries);
+}
+
+
 void
 LoadReVCWorld(void)
 {
-	std::vector<std::string> images, nativeIdes, ides, ipls;
+	std::vector<std::string> images;
 	std::vector<ReVCZipEntry> zipEntries;
 	CollectFilesRecursive("custom/img", ".img", images);
-	CollectFilesRecursive("data/maps", ".ide", nativeIdes);
-	CollectFilesRecursive("custom/data/maps", ".ide", ides);
-	CollectFilesRecursive("custom/data/maps", ".ipl", ipls);
 	std::sort(images.begin(), images.end());
-	std::sort(nativeIdes.begin(), nativeIdes.end());
-	std::sort(ides.begin(), ides.end());
-	std::sort(ipls.begin(), ipls.end());
-	bool hasCommonZip = ReadReVCCommonZip(zipEntries);
+	std::vector<std::string> commonBpcCandidates;
+	commonBpcCandidates.push_back("common.bpc");
+	commonBpcCandidates.push_back("zip/common.bpc");
+	commonBpcCandidates.push_back("custom/zip/common.bpc");
+	commonBpcCandidates.push_back("custom/common.bpc");
+	std::string commonBpcPath;
+	for(size_t i = 0; i < commonBpcCandidates.size(); i++){
+		FILE *candidate = fopen_ci(commonBpcCandidates[i].c_str(), "rb");
+		if(candidate){ fclose(candidate); commonBpcPath = commonBpcCandidates[i]; break; }
+	}
+	bool commonBpcXor = false;
+	bool hasCommonBpc = !commonBpcPath.empty() &&
+		ReadReVCBpcArchive(zipEntries, commonBpcPath.c_str(), true, &commonBpcXor);
+	if(hasCommonBpc)
+		IndexReVCBpcManifests(commonBpcPath, commonBpcXor, zipEntries);
 
 	// reVC mounts every custom IMG before resolving IDE model names. Its base
 	// image (MODELS/GTA3.IMG) was mounted by LoadGame already.
 	for(size_t i = 0; i < images.size(); i++)
 		AddCdImage(images[i].c_str());
 
-	// The executable's map DAT is gone, but the original VC IDE files remain in
-	// many reVC installations and provide native model names/IDs to the editor.
-	// Load definitions only; native Vice City IPL placements are not part of
-	// reVC's world.
-	for(size_t i = 0; i < nativeIdes.size(); i++){
-		currentFile = NewGameFile(const_cast<char*>(nativeIdes[i].c_str()));
-		LoadObjectTypes(nativeIdes[i].c_str());
-	}
+	// reVC map definitions are intentionally sourced only from common.bpc.
 
-	// Archive IDEs are loaded first so the ZIP's version wins over a same-path
-	// loose fallback, matching reVC's custom-world resolution order.
-	std::vector<std::string> loadedZipIdePaths;
-	for(size_t i = 0; i < zipEntries.size(); i++){
-		if(!HasExtension(zipEntries[i].name, ".ide")) continue;
+	std::vector<unsigned char> commonConfig;
+	for(size_t i = 0; i < zipEntries.size(); i++)
+		if(NormalizeZipPath(zipEntries[i].name) == "data/config.dat")
+			ExtractReVCBpcEntry(zipEntries[i], commonConfig, commonBpcPath.c_str(), commonBpcXor);
+	std::vector<ReVCZipEntry> ideEntries = OrderReVCWorldEntries(zipEntries, commonConfig, "IDE");
+	// Preserve the common.bpc config order, matching the game manifest.
+	for(size_t i = 0; i < ideEntries.size(); i++){
+		if(!HasExtension(ideEntries[i].name, ".ide")) continue;
 		std::vector<unsigned char> data;
-		if(!ExtractReVCZipEntry(zipEntries[i], data)){
-			log("reVC: failed to read common.zip entry %s\n", zipEntries[i].name.c_str());
+		if(!ExtractReVCBpcEntry(ideEntries[i], data, commonBpcPath.c_str(), commonBpcXor)){
+			log("reVC: failed to read common.bpc entry %s\n", ideEntries[i].name.c_str());
 			continue;
 		}
-		std::string virtualPath = "custom/common.zip::" + zipEntries[i].name;
+		std::string virtualPath = "custom/common.bpc::" + ideEntries[i].name;
 		currentFile = NewGameFile(const_cast<char*>(virtualPath.c_str()));
 		LoadObjectTypesFromBuffer(virtualPath.c_str(), data.data(), data.size());
-		loadedZipIdePaths.push_back(NormalizeZipPath(zipEntries[i].name));
 	}
-	ides.erase(std::remove_if(ides.begin(), ides.end(), [&loadedZipIdePaths](const std::string &path) {
-		if(NormalizeZipPath(path).compare(0, 17, "custom/data/maps/") != 0) return false;
-		std::string alias = NormalizeZipPath(path.substr(7));
-		return std::find(loadedZipIdePaths.begin(), loadedZipIdePaths.end(), alias) != loadedZipIdePaths.end();
-	}), ides.end());
-	for(size_t i = 0; i < ides.size(); i++){
-		currentFile = NewGameFile(const_cast<char*>(ides[i].c_str()));
-		LoadObjectTypes(ides[i].c_str());
-	}
-	LoadModloaderDefinitionAdditions();
 
 	// reVC has no DEFAULT.DAT/GTA_VC.DAT to trigger the old first-IPL setup.
 	// Resolve IMG directories and collisions explicitly, before placements.
 	InitCdImages();
 	LoadAllCollisions();
-	std::vector<std::string> loadedZipIplPaths;
-	for(size_t i = 0; i < zipEntries.size(); i++){
-		if(!HasExtension(zipEntries[i].name, ".ipl")) continue;
+	std::vector<ReVCZipEntry> iplEntries = OrderReVCWorldEntries(zipEntries, commonConfig, "IPL");
+	for(size_t i = 0; i < iplEntries.size(); i++){
+		if(!HasExtension(iplEntries[i].name, ".ipl")) continue;
 		std::vector<unsigned char> data;
-		if(!ExtractReVCZipEntry(zipEntries[i], data)){
-			log("reVC: failed to read common.zip entry %s\n", zipEntries[i].name.c_str());
+		if(!ExtractReVCBpcEntry(iplEntries[i], data, commonBpcPath.c_str(), commonBpcXor)){
+			log("reVC: failed to read common.bpc entry %s\n", iplEntries[i].name.c_str());
 			continue;
 		}
-		std::string virtualPath = "ariane\\open_map_common_zip\\" + zipEntries[i].name;
+		std::string virtualPath = "ariane\\open_map_common_bpc\\" + iplEntries[i].name;
 		currentFile = NewGameFile(const_cast<char*>(virtualPath.c_str()));
 		LoadSceneFromBuffer(virtualPath.c_str(), data.data(), data.size());
-		loadedZipIplPaths.push_back(NormalizeZipPath(zipEntries[i].name));
-	}
-	ipls.erase(std::remove_if(ipls.begin(), ipls.end(), [&loadedZipIplPaths](const std::string &path) {
-		if(NormalizeZipPath(path).compare(0, 17, "custom/data/maps/") != 0) return false;
-		std::string alias = NormalizeZipPath(path.substr(7));
-		return std::find(loadedZipIplPaths.begin(), loadedZipIplPaths.end(), alias) != loadedZipIplPaths.end();
-	}), ipls.end());
-	for(size_t i = 0; i < ipls.size(); i++){
-		currentFile = NewGameFile(const_cast<char*>(ipls[i].c_str()));
-		LoadScene(ipls[i].c_str());
 	}
 
-	log("reVC: loaded %u custom IMG(s), %u native IDE(s), %u loose IDE(s), %u loose IPL(s), %u common.zip map file(s)\n",
-	    (unsigned)images.size(), (unsigned)nativeIdes.size(), (unsigned)ides.size(),
-	    (unsigned)ipls.size(), (unsigned)zipEntries.size());
-	if(!hasCommonZip)
-		log("reVC: custom/common.zip missing or invalid; loaded loose custom/data/maps only\n");
+	unsigned worldFiles = 0;
+	for(size_t i = 0; i < zipEntries.size(); i++)
+		if(HasExtension(zipEntries[i].name, ".ide") || HasExtension(zipEntries[i].name, ".ipl")) worldFiles++;
+	log("reVC: loaded %u custom IMG(s), %u common.bpc IDE/IPL file(s) from %s (xor=%d)\n",
+	    (unsigned)images.size(), worldFiles,
+	    commonBpcPath.empty() ? "(not found)" : commonBpcPath.c_str(), commonBpcXor ? 1 : 0);
+	if(!hasCommonBpc)
+		log("reVC: common.bpc missing or invalid; no external IDE/IPL sources were used\n");
 }
 
-static void
-LoadModloaderDefinitionAdditions(void)
-{
-	if(!ModloaderIsActive() || haveLoadedModloaderDefinitionAdditions)
-		return;
-
-	ModloaderDatEntry entries[256];
-	int n = ModloaderGetAdditions(entries, 256);
-	for(int i = 0; i < n; i++){
-		if(strcmp(entries[i].type, "IDE") == 0){
-			currentFile = NewGameFile((char*)entries[i].logicalPath);
-			LoadObjectTypes(entries[i].logicalPath);
-		}
-	}
-	for(int i = 0; i < n; i++){
-		if(strcmp(entries[i].type, "COLFILE") == 0){
-			currentFile = NewGameFile((char*)entries[i].logicalPath);
-			LoadCollisionFile(entries[i].logicalPath);
-		}
-	}
-	haveLoadedModloaderDefinitionAdditions = true;
-}
 
 void
 LoadLevel(const char *filename)
@@ -1487,8 +1820,7 @@ LoadLevel(const char *filename)
 			LoadObjectTypes(path);
 		}else if(strncmp(line, "IPL", 3) == 0){
 			if(!haveFinishedDefinitions){
-				LoadModloaderDefinitionAdditions();
-				InitCdImages();
+							InitCdImages();
 				LoadAllCollisions();
 				haveFinishedDefinitions = true;
 			}

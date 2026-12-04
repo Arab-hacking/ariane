@@ -33,11 +33,12 @@ class WindowsGameRootContractTests(unittest.TestCase):
 		                find_version.index('fopen_ci("data/gta_vc.dat"'))
 		self.assertIn("gameversion = GAME_VC", find_version)
 		self.assertIn("FileLoader::LoadReVCWorld()", load_game)
+		self.assertIn('if(!gameIsReVC && strcmp(entries[i].type, "IPL") == 0)', load_game)
 		self.assertIn('CollectFilesRecursive("custom/img", ".img"', load_revc)
-		self.assertIn('CollectFilesRecursive("data/maps", ".ide"', load_revc)
-		self.assertIn('CollectFilesRecursive("custom/data/maps", ".ide"', load_revc)
-		self.assertIn('CollectFilesRecursive("custom/data/maps", ".ipl"', load_revc)
-		self.assertIn('fopen_ci("custom/common.zip", "rb")', fileloader)
+		self.assertIn('common.bpc', load_revc)
+		self.assertNotIn('CollectFilesRecursive("data/maps"', load_revc)
+		self.assertNotIn('CollectFilesRecursive("custom/data/maps"', load_revc)
+		self.assertNotIn('custom/common.zip', fileloader)
 		self.assertIn("tinfl_decompress_mem_to_mem", fileloader)
 
 	def test_revc_test_in_game_does_not_require_asi_or_write_teleport_handoff(self):

@@ -1,5 +1,6 @@
 #include "euryopa.h"
 #include "modloader.h"
+#include "revc/brformats.h"
 
 static ObjectDef *objdefs[NUMOBJECTDEFS];
 
@@ -303,12 +304,39 @@ loadclump(rw::Stream *stream)
 	return c;
 }
 
+static uint8*
+ReadObjectModelData(ObjectDef *obj, int *size, bool *owned)
+{
+	if(owned) *owned = false;
+	if(gameIsReVC){
+		std::vector<uint8> model;
+		if(ReadReVCBpcModel(obj->m_name, model)){
+			br::RwFixStats stats;
+			std::string error;
+			if(!br::understandModInplace(model, stats, error, true)){
+				log("reVC: invalid .mod model %s: %s\n", obj->m_name, error.c_str());
+				return nil;
+			}
+			if(!error.empty()) log("reVC: .mod %s: %s\n", obj->m_name, error.c_str());
+			uint8 *buffer = (uint8*)malloc(model.size());
+			if(buffer == nil) return nil;
+			memcpy(buffer, model.data(), model.size());
+			if(size) *size = (int)model.size();
+			if(owned) *owned = true;
+			return buffer;
+		}
+	}
+	if(obj->m_imageIndex < 0) return nil;
+	return ReadFileFromImage(obj->m_imageIndex, size);
+}
+
 void
 ObjectDef::LoadAtomic(void)
 {
 	uint8 *buffer;
 	int size;
 	bool looseFile = false;
+	bool ownedBuffer = false;
 	rw::StreamMemory stream;
 	rw::Clump *clump;
 	rw::Atomic *atomic;
@@ -322,7 +350,11 @@ ObjectDef::LoadAtomic(void)
 		buffer = ReadLooseFile(loosePath, &size);
 		looseFile = true;
 	}else{
-		buffer = ReadFileFromImage(this->m_imageIndex, &size);
+		buffer = ReadObjectModelData(this, &size, &ownedBuffer);
+	}
+	if(buffer == nil || size <= 0){
+		CantLoad();
+		return;
 	}
 	stream.open((uint8*)buffer, size);
 	clump = loadclump(&stream);
@@ -351,7 +383,7 @@ ObjectDef::LoadAtomic(void)
 			CantLoad();
 	}
 	stream.close();
-	if(looseFile) free(buffer);
+	if(looseFile || ownedBuffer) free(buffer);
 }
 
 void
@@ -360,6 +392,7 @@ ObjectDef::LoadClump(void)
 	uint8 *buffer;
 	int size;
 	bool looseFile = false;
+	bool ownedBuffer = false;
 	rw::StreamMemory stream;
 	rw::Clump *clump;
 	rw::Atomic *atomic;
@@ -370,7 +403,11 @@ ObjectDef::LoadClump(void)
 		buffer = ReadLooseFile(loosePath, &size);
 		looseFile = true;
 	}else{
-		buffer = ReadFileFromImage(this->m_imageIndex, &size);
+		buffer = ReadObjectModelData(this, &size, &ownedBuffer);
+	}
+	if(buffer == nil || size <= 0){
+		CantLoad();
+		return;
 	}
 	stream.open((uint8*)buffer, size);
 	clump = loadclump(&stream);
@@ -392,7 +429,7 @@ ObjectDef::LoadClump(void)
 			CantLoad();
 	}
 	stream.close();
-	if(looseFile) free(buffer);
+	if(looseFile || ownedBuffer) free(buffer);
 }
 
 void
@@ -403,7 +440,7 @@ ObjectDef::Load(void)
 
 	bool hasLooseDff = ModloaderFindOverride(this->m_name, "dff") != nil;
 
-	if(this->m_imageIndex < 0 && !hasLooseDff){
+	if(this->m_imageIndex < 0 && !hasLooseDff && !gameIsReVC){
 		log("warning: no streaming info for object %s %d %X\n", this->m_name, this->m_id, this->m_imageIndex);
 		CantLoad();
 		return;

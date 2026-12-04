@@ -1,5 +1,6 @@
 #include "euryopa.h"
 #include "modloader.h"
+#include "revc/brtex.h"
 
 static TxdDef txdlist[NUMTEXDICTS];
 static int numTxds;
@@ -8,6 +9,7 @@ static rw::TexDictionary *pushedTxd;
 static const char *txdLookupObjectName;
 static int txdLookupSlot = -1;
 static int missingTextureWarnings;
+static rw::TexDictionary *revcBpcTextureDictionary;
 
 rw::TexDictionary *defaultTxd;
 
@@ -148,6 +150,50 @@ AddTexDictionaryTextures(rw::TexDictionary *dst, rw::TexDictionary *src)
 		src->remove(tex);
 		dst->addFront(tex);
 	}
+}
+
+static void
+LoadReVCBpcTexture(const char *requestedName)
+{
+	if(!gameIsReVC || requestedName == nil || requestedName[0] == '\0')
+		return;
+	if(revcBpcTextureDictionary && FindTextureCaseInsensitive(revcBpcTextureDictionary, requestedName))
+		return;
+	std::vector<uint8> bytes;
+	std::string name;
+	if(!ReadReVCBpcTextureByName(requestedName, bytes, name) || bytes.empty())
+		return;
+	brtex::Texture texture;
+	std::string error;
+	if(!brtex::parseBtx(bytes.data(), bytes.size(), texture, &error)){
+		log("reVC: failed to parse .btx texture %s: %s\n", requestedName, error.c_str());
+		return;
+	}
+	texture.name = name;
+	std::vector<brtex::Texture> textures;
+	textures.push_back(std::move(texture));
+	std::vector<uint8> txdBytes = brtex::buildTxd(textures, true);
+	if(txdBytes.empty() || txdBytes.size() > 0x7FFFFFFFu)
+		return;
+	TxdDef temp;
+	memset(&temp, 0, sizeof(temp));
+	strncpy(temp.name, "revc_bpc", sizeof(temp.name)-1);
+	rw::TexDictionary *source = nil;
+	if(!ReadTxdFromBuffer(&temp, txdBytes.data(), (int)txdBytes.size(), "common.bpc texture", &source) || source == nil)
+		return;
+	if(revcBpcTextureDictionary == nil)
+		revcBpcTextureDictionary = rw::TexDictionary::create();
+	if(revcBpcTextureDictionary){
+		while(!source->textures.isEmpty()){
+			rw::Texture *tex = rw::Texture::fromDict(source->textures.link.next);
+			source->remove(tex);
+			if(FindTextureCaseInsensitive(revcBpcTextureDictionary, tex->name))
+				tex->destroy();
+			else
+				revcBpcTextureDictionary->addFront(tex);
+		}
+	}
+	source->destroy();
 }
 
 void
@@ -341,6 +387,9 @@ TxdStoreFindCB(const char *name)
 		if(tex) return tex;
 		txd = *PLUGINOFFSET(rw::TexDictionary*, txd, txdStoreOffset);
 	}
+	LoadReVCBpcTexture(name);
+	tex = FindTextureCaseInsensitive(revcBpcTextureDictionary, name);
+	if(tex) return tex;
 	LogMissingTexture(name);
 	return nil;
 }
