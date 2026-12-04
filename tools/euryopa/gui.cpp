@@ -747,6 +747,9 @@ findFileRecursive(const char *dir, const char *name)
 static const char*
 getRequiredTeleportAsiName(void)
 {
+	// reVC intentionally does not load ASI/DLL plugins. Test in Game still
+	// launches it, but the in-game teleport handoff is not available there.
+	if(gameIsReVC) return nil;
 	if(isIII() || isVC() || isSA()) return "ariane.asi";
 	return nil;
 }
@@ -782,6 +785,7 @@ warnMissingTeleportAsi(const char *actionName)
 static const char*
 getCurrentGameExecutableName(void)
 {
+	if(gameIsReVC) return "reVC.exe";
 	if(isIII()) return "gta3.exe";
 	if(isVC()) return "gta-vc.exe";
 	if(isSA()) return "gta_sa.exe";
@@ -1915,34 +1919,33 @@ testInGame(void)
 	// Camera heading
 	float heading = TheCamera.getHeading();
 
-	char teleportPath[2048];
-	char legacyTeleportPath[2048];
-	if(!GetArianeDataPath(teleportPath, sizeof(teleportPath), "ariane_teleport.txt") ||
-	   !getLegacyRootPath(legacyTeleportPath, sizeof(legacyTeleportPath), "ariane_teleport.txt")){
-		Toast(TOAST_SAVE, "Failed to resolve game folder");
-		return;
-	}
+	if(!gameIsReVC){
+		char teleportPath[2048];
+		char legacyTeleportPath[2048];
+		if(!GetArianeDataPath(teleportPath, sizeof(teleportPath), "ariane_teleport.txt") ||
+		   !getLegacyRootPath(legacyTeleportPath, sizeof(legacyTeleportPath), "ariane_teleport.txt")){
+			Toast(TOAST_SAVE, "Failed to resolve game folder");
+			return;
+		}
 
-	// Write the teleport handoff into ariane/ and mirror the legacy root
-	// location so older in-game plugins continue to work.
-	FILE *f = fopen(teleportPath, "w");
-	if(f == nil){
-		Toast(TOAST_SAVE, "Failed to write teleport file");
-		return;
-	}
-	fprintf(f, "%f %f %f %f %d\n", pos.x, pos.y, pos.z, heading, currentArea);
-	fclose(f);
-	FILE *legacy = fopen(legacyTeleportPath, "w");
-	if(legacy){
-		fprintf(legacy, "%f %f %f %f %d\n", pos.x, pos.y, pos.z, heading, currentArea);
-		fclose(legacy);
+		// Legacy GTA builds use the Ariane ASI for the teleport handoff. reVC
+		// rejects ASI mods, so it is launched without writing a stale handoff.
+		FILE *f = fopen(teleportPath, "w");
+		if(f == nil){
+			Toast(TOAST_SAVE, "Failed to write teleport file");
+			return;
+		}
+		fprintf(f, "%f %f %f %f %d\n", pos.x, pos.y, pos.z, heading, currentArea);
+		fclose(f);
+		FILE *legacy = fopen(legacyTeleportPath, "w");
+		if(legacy){
+			fprintf(legacy, "%f %f %f %f %d\n", pos.x, pos.y, pos.z, heading, currentArea);
+			fclose(legacy);
+		}
 	}
 
 	// Launch game executable
-	const char *exeName = nil;
-	if(isIII()) exeName = "gta3.exe";
-	else if(isVC()) exeName = "gta-vc.exe";
-	else if(isSA()) exeName = "gta_sa.exe";
+	const char *exeName = getCurrentGameExecutableName();
 
 #ifdef _WIN32
 	char rootDir[2048];
@@ -3837,6 +3840,8 @@ uiMainmenu(void)
 			ImGui::EndDisabled();
 			if(IsIplMapDocumentExternal() && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
 				ImGui::SetTooltip("Unavailable because this external IPL is not registered in gta.dat or Mod Loader.");
+			else if(gameIsReVC)
+				ImGui::SetItemTooltip("Launches reVC.exe. Teleport handoff is unavailable because reVC does not load ASI plugins.");
 			else
 				ImGui::SetItemTooltip("Launches your game and spawns you to the current camera position.\nRequires ariane.asi installed in your game folder.");
 			char saveTargetMenuLabel[128];

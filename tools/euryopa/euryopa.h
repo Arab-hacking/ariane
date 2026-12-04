@@ -248,6 +248,7 @@ enum {
 };
 extern int gameversion;
 extern int gameplatform;
+extern bool gameIsReVC;
 inline bool isIII(void) { return gameversion == GAME_III; }
 inline bool isVC(void) { return gameversion == GAME_VC; }
 inline bool isSA(void) { return gameversion == GAME_SA; }
@@ -1069,6 +1070,7 @@ struct DatDesc
 
 char *LoadLine(FILE *f);
 void LoadLevel(const char *filename);
+void LoadReVCWorld(void);
 void LoadObjectTypes(const char *filename);
 void LoadScene(const char *filename, bool loadRelatedStreaming = true);
 int GetLoadedSceneCount(void);

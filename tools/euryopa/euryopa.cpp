@@ -10,6 +10,7 @@
 
 int gameversion;
 int gameplatform;
+bool gameIsReVC;
 
 Params params;
 SaveDestination gSaveDestination = SAVE_DESTINATION_ORIGINAL_FILES;
@@ -584,6 +585,16 @@ void
 FindVersion(void)
 {
 	FILE *f;
+
+	// reVC keeps the Vice City engine/data layout but deliberately removes the
+	// level DAT files. Detect the executable before looking for vanilla DATs,
+	// which may still be present in an installation upgraded in-place.
+	gameIsReVC = doesFileExist("reVC.exe") && doesFileExist("MODELS\\GTA3.IMG");
+	if(gameIsReVC){
+		gameversion = GAME_VC;
+		gameplatform = PLATFORM_PC;
+		return;
+	}
 
 	if(f = fopen_ci("data/gta3.dat", "r"), f)
 		gameversion = GAME_III;
@@ -2191,7 +2202,9 @@ LoadGame(void)
 	SAPaths::Reset();
 	FindVersion();
 	ModloaderInit();
-	switch(gameversion){
+	if(gameIsReVC)
+		debug("found reVC!\n");
+	else switch(gameversion){
 	case GAME_III: debug("found III!\n"); break;
 	case GAME_VC: debug("found VC!\n"); break;
 	case GAME_SA: debug("found SA!\n"); break;
@@ -2246,13 +2259,17 @@ LoadGame(void)
 				AddCdImage(imgEntries[i].logicalPath);
 	}
 
-	FileLoader::LoadLevel("data/default.dat");
-	switch(gameversion){
-	case GAME_III: FileLoader::LoadLevel("data/gta3.dat"); break;
-	case GAME_VC: FileLoader::LoadLevel("data/gta_vc.dat"); break;
-	case GAME_SA: FileLoader::LoadLevel("data/gta.dat"); break;
-	case GAME_LCS: FileLoader::LoadLevel("data/gta_lcs.dat"); break;
-	case GAME_VCS: FileLoader::LoadLevel("data/gta_vcs.dat"); break;
+	if(gameIsReVC){
+		FileLoader::LoadReVCWorld();
+	}else{
+		FileLoader::LoadLevel("data/default.dat");
+		switch(gameversion){
+		case GAME_III: FileLoader::LoadLevel("data/gta3.dat"); break;
+		case GAME_VC: FileLoader::LoadLevel("data/gta_vc.dat"); break;
+		case GAME_SA: FileLoader::LoadLevel("data/gta.dat"); break;
+		case GAME_LCS: FileLoader::LoadLevel("data/gta_lcs.dat"); break;
+		case GAME_VCS: FileLoader::LoadLevel("data/gta_vcs.dat"); break;
+		}
 	}
 
 	if(ModloaderIsActive()){

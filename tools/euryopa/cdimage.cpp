@@ -484,7 +484,7 @@ void
 InitCdImages(void)
 {
 	int i;
-	if(isSA())
+	if(isSA() || gameIsReVC)
 		for(i = 0; i < numCdImages; i++)
 			InitCdImage(&cdImages[i]);
 	else
@@ -499,7 +499,7 @@ void
 RefreshCdImageMappings(void)
 {
 	int i;
-	if(isSA())
+	if(isSA() || gameIsReVC)
 		for(i = 0; i < numCdImages; i++)
 			RegisterCdImageEntries(&cdImages[i], false);
 	else

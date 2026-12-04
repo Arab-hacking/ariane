@@ -1,6 +1,6 @@
 # Ariane
 
-Ariane is a map viewer and editor for Grand Theft Auto III, Vice City and San Andreas, built on [librw](https://github.com/Southland-FR/librw) and based on aap's euryopa.
+Ariane is a map viewer and editor for Grand Theft Auto III, Vice City, reVC and San Andreas, built on [librw](https://github.com/Southland-FR/librw) and based on aap's euryopa.
 
 Use it as a regular map editor, or let your AI explore and edit alongside you.
 
@@ -42,7 +42,9 @@ Use it as a regular map editor, or let your AI explore and edit alongside you.
 
 ## Download and usage
 
-Download a current build from [GitHub Releases](https://github.com/Dryxio/ariane/releases/latest), place it in a supported GTA game directory and run it. Ariane automatically detects GTA III, Vice City or San Andreas.
+Download a current build from [GitHub Releases](https://github.com/Dryxio/ariane/releases/latest), place it in a supported GTA game directory and run it. Ariane automatically detects GTA III, Vice City, reVC or San Andreas.
+
+For reVC, place Ariane beside `reVC.exe` in the installed game folder. It reads the base `MODELS/GTA3.IMG`, mounts IMG/DIR pairs in `custom/img/`, and loads loose maps from `custom/data/maps/` plus IDE/IPL entries from `custom/common.zip`. Archive-sourced IPLs are preview-only in Ariane; extract them to `custom/data/maps/` to edit and save, and remove or replace the same-path entry in `custom/common.zip` before testing because reVC gives the ZIP entry precedence. Test in Game can launch `reVC.exe`, but does not teleport the player: reVC intentionally does not support ASI/DLL plugins.
 
 For AI-agent control, download the separate [Agent Alpha bundle](https://github.com/Dryxio/ariane/releases/tag/v1.40.9-agent-alpha.1) and follow its [CLI/MCP installation guide](https://github.com/Dryxio/ariane/blob/v1.40.9-agent-alpha.1/tools/release/AGENT_README.md). The stable editor download above does not include the agent interface.
 

@@ -1,8 +1,10 @@
 #include "euryopa.h"
 #include "modloader.h"
+#include "miniz/miniz_tinfl.h"
 #include <algorithm>
 #include <ctime>
 #include <functional>
+#include <limits.h>
 #include <string>
 #include <utility>
 #include <vector>
@@ -126,16 +128,12 @@ again:
 }
 
 
-void
-LoadDataFile(const char *filename, DatDesc *desc)
+static void
+LoadDataFileStream(FILE *file, const char *filename, DatDesc *desc)
 {
-	FILE *file;
 	char *line;
 	void (*handler)(char*) = nil;
-
-	if(file = fopen_ci(filename, "rb"), file == nil)
-		return;
-log("Loading data file %s\n", filename);
+	log("Loading data file %s\n", filename);
 	while(line = LoadLine(file)){
 		// Match GTA's text IPL parser: comments never reach a section handler
 		// and therefore never consume an instance/LOD ordinal.
@@ -149,6 +147,29 @@ log("Loading data file %s\n", filename);
 		if(handler)
 			handler(line);
 	}
+}
+
+static FILE*
+OpenBufferStream(const unsigned char *data, size_t size)
+{
+	FILE *file = tmpfile();
+	if(file == nil)
+		return nil;
+	if(size && fwrite(data, 1, size, file) != size){
+		fclose(file);
+		return nil;
+	}
+	rewind(file);
+	return file;
+}
+
+void
+LoadDataFile(const char *filename, DatDesc *desc)
+{
+	FILE *file = fopen_ci(filename, "rb");
+	if(file == nil)
+		return;
+	LoadDataFileStream(file, filename, desc);
 	fclose(file);
 }
 
@@ -654,13 +675,13 @@ DatDesc iplDesc[] = {
 	{ "", nil }
 };
 
-void
-LoadObjectTypes(const char *filename)
+static void
+LoadObjectTypesFromStream(const char *filename, FILE *stream)
 {
 	int i;
 	firstID = 0x7FFFFFFF;
 	lastID = -1;
-	LoadDataFile(filename, ideDesc);
+	LoadDataFileStream(stream, filename, ideDesc);
 
 	/* Finding related models is done per file
 	 * but not yet in III */
@@ -671,6 +692,28 @@ LoadObjectTypes(const char *filename)
 	for(i = firstID; i <= lastID; i++)
 		if(GetObjectDef(i))
 			GetObjectDef(i)->SetupBigBuilding(firstID, lastID);
+}
+
+void
+LoadObjectTypes(const char *filename)
+{
+	FILE *file = fopen_ci(filename, "rb");
+	if(file == nil)
+		return;
+	LoadObjectTypesFromStream(filename, file);
+	fclose(file);
+}
+
+static void
+LoadObjectTypesFromBuffer(const char *filename, const unsigned char *data, size_t size)
+{
+	FILE *stream = OpenBufferStream(data, size);
+	if(stream == nil){
+		log("warning: cannot stage archive IDE %s\n", filename);
+		return;
+	}
+	LoadObjectTypesFromStream(filename, stream);
+	fclose(stream);
 }
 
 static void
@@ -768,8 +811,8 @@ SetupBigBuildings(void)
 	}
 }
 
-void
-LoadScene(const char *filename, bool loadRelatedStreaming)
+static void
+LoadSceneFromStream(const char *filename, FILE *stream, bool loadRelatedStreaming)
 {
 	// A mod can expose the same IPL through gta.dat and a readme-style
 	// Mod Loader addition. Loading it twice duplicates both its text instances
@@ -781,7 +824,7 @@ LoadScene(const char *filename, bool loadRelatedStreaming)
 
 	tmpInsts.clear();
 	iplInstCounter = 0;
-	LoadDataFile(filename, iplDesc);
+	LoadDataFileStream(stream, filename, iplDesc);
 
 	if(isSA()){
 		int i = -1;
@@ -800,6 +843,28 @@ LoadScene(const char *filename, bool loadRelatedStreaming)
 			SetupRelatedIPLs(filename, i);
 		SetupBigBuildings();
 	}
+}
+
+void
+LoadScene(const char *filename, bool loadRelatedStreaming)
+{
+	FILE *file = fopen_ci(filename, "rb");
+	if(file == nil)
+		return;
+	LoadSceneFromStream(filename, file, loadRelatedStreaming);
+	fclose(file);
+}
+
+static void
+LoadSceneFromBuffer(const char *filename, const unsigned char *data, size_t size)
+{
+	FILE *stream = OpenBufferStream(data, size);
+	if(stream == nil){
+		log("warning: cannot stage archive IPL %s\n", filename);
+		return;
+	}
+	LoadSceneFromStream(filename, stream, false);
+	fclose(stream);
 }
 
 void LoadMapZones(const char *filename) { LoadDataFile(filename, zoneDesc); }
@@ -958,6 +1023,398 @@ LoadCollisionFile(const char *path)
 
 static bool haveFinishedDefinitions;
 static bool haveLoadedModloaderDefinitionAdditions;
+
+static bool
+HasExtension(const std::string &path, const char *extension)
+{
+	size_t pathLen = path.size();
+	size_t extLen = strlen(extension);
+	if(pathLen < extLen)
+		return false;
+	return rw::strncmp_ci(path.c_str() + pathLen - extLen, extension, extLen) == 0;
+}
+
+static void
+CollectFilesRecursive(const std::string &directory, const char *extension,
+                      std::vector<std::string> &files)
+{
+#ifdef _WIN32
+	std::string pattern = directory + "/*";
+	WIN32_FIND_DATAA entry;
+	HANDLE search = FindFirstFileA(pattern.c_str(), &entry);
+	if(search == INVALID_HANDLE_VALUE)
+		return;
+	do {
+		if(strcmp(entry.cFileName, ".") == 0 || strcmp(entry.cFileName, "..") == 0)
+			continue;
+		std::string path = directory + "/" + entry.cFileName;
+		if(entry.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
+			CollectFilesRecursive(path, extension, files);
+		else if(HasExtension(path, extension))
+			files.push_back(path);
+	} while(FindNextFileA(search, &entry));
+	FindClose(search);
+#else
+	DIR *dir = opendir(directory.c_str());
+	if(dir == nil)
+		return;
+	struct dirent *entry;
+	while((entry = readdir(dir)) != nil){
+		if(strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0)
+			continue;
+		std::string path = directory + "/" + entry->d_name;
+		struct stat info;
+		if(stat(path.c_str(), &info) != 0)
+			continue;
+		if(S_ISDIR(info.st_mode))
+			CollectFilesRecursive(path, extension, files);
+		else if(S_ISREG(info.st_mode) && HasExtension(path, extension))
+			files.push_back(path);
+	}
+	closedir(dir);
+#endif
+}
+
+static void LoadModloaderDefinitionAdditions(void);
+
+struct ReVCZipEntry {
+	std::string name;
+	uint16 method;
+	uint16 flags;
+	uint32 crc32;
+	uint64 compressedSize;
+	uint64 uncompressedSize;
+	uint64 localHeaderOffset;
+};
+
+static uint16
+ReadLE16(const unsigned char *p)
+{
+	return (uint16)(p[0] | ((uint16)p[1] << 8));
+}
+
+static uint32
+ReadLE32(const unsigned char *p)
+{
+	return (uint32)p[0] | ((uint32)p[1] << 8) |
+	       ((uint32)p[2] << 16) | ((uint32)p[3] << 24);
+}
+
+static uint64
+ReadLE64(const unsigned char *p)
+{
+	return (uint64)ReadLE32(p) | ((uint64)ReadLE32(p + 4) << 32);
+}
+
+static bool
+SeekZipFile(FILE *file, uint64 offset)
+{
+#ifdef _WIN32
+	if(offset > (uint64)LLONG_MAX) return false;
+	return _fseeki64(file, (__int64)offset, SEEK_SET) == 0;
+#else
+	if(offset > (uint64)LONG_MAX) return false;
+	return fseek(file, (long)offset, SEEK_SET) == 0;
+#endif
+}
+
+static uint64
+ZipFileSize(FILE *file)
+{
+#ifdef _WIN32
+	if(_fseeki64(file, 0, SEEK_END) != 0) return 0;
+	__int64 size = _ftelli64(file);
+#else
+	if(fseek(file, 0, SEEK_END) != 0) return 0;
+	long size = ftell(file);
+#endif
+	return size < 0 ? 0 : (uint64)size;
+}
+
+static std::string
+NormalizeZipPath(const std::string &path)
+{
+	std::string normalized;
+	normalized.reserve(path.size());
+	for(size_t i = 0; i < path.size(); i++){
+		char c = path[i] == '\\' ? '/' : path[i];
+		if(c >= 'A' && c <= 'Z') c = (char)(c - 'A' + 'a');
+		normalized.push_back(c);
+	}
+	return normalized;
+}
+
+static bool
+ReadReVCCommonZip(std::vector<ReVCZipEntry> &entries)
+{
+	FILE *file = fopen_ci("custom/common.zip", "rb");
+	if(file == nil)
+		return false;
+	uint64 archiveSize = ZipFileSize(file);
+	if(archiveSize < 22){ fclose(file); return false; }
+	const size_t tailSize = (size_t)min((uint64)65557, archiveSize);
+	std::vector<unsigned char> tail(tailSize);
+	if(!SeekZipFile(file, archiveSize - tailSize) ||
+	   fread(tail.data(), 1, tail.size(), file) != tail.size()){
+		fclose(file); return false;
+	}
+	size_t eocd = tail.size();
+	for(size_t i = tail.size() - 22 + 1; i-- > 0;){
+		if(ReadLE32(&tail[i]) != 0x06054B50)
+			continue;
+		uint16 commentSize = ReadLE16(&tail[i + 20]);
+		if(i + 22 + commentSize == tail.size()) { eocd = i; break; }
+	}
+	if(eocd == tail.size()) { fclose(file); return false; }
+	uint64 centralSize = ReadLE32(&tail[eocd + 12]);
+	uint64 centralOffset = ReadLE32(&tail[eocd + 16]);
+	uint64 entryCount = ReadLE16(&tail[eocd + 10]);
+	bool needsZip64 = ReadLE16(&tail[eocd + 4]) == 0xFFFF ||
+	                  ReadLE16(&tail[eocd + 6]) == 0xFFFF ||
+	                  ReadLE16(&tail[eocd + 8]) == 0xFFFF ||
+	                  ReadLE16(&tail[eocd + 10]) == 0xFFFF ||
+	                  ReadLE32(&tail[eocd + 12]) == 0xFFFFFFFF ||
+	                  ReadLE32(&tail[eocd + 16]) == 0xFFFFFFFF;
+	if(needsZip64){
+		uint64 eocdAbsolute = archiveSize - tailSize + eocd;
+		if(eocdAbsolute < 20 || !SeekZipFile(file, eocdAbsolute - 20)) { fclose(file); return false; }
+		unsigned char locator[20];
+		if(fread(locator, 1, sizeof(locator), file) != sizeof(locator) ||
+		   ReadLE32(locator) != 0x07064B50 || ReadLE32(locator + 4) != 0 ||
+		   ReadLE32(locator + 16) != 1){ fclose(file); return false; }
+		uint64 zip64Offset = ReadLE64(locator + 8);
+		unsigned char zip64End[56];
+		if(!SeekZipFile(file, zip64Offset) ||
+		   fread(zip64End, 1, sizeof(zip64End), file) != sizeof(zip64End) ||
+		   ReadLE32(zip64End) != 0x06064B50 || ReadLE64(zip64End + 4) < 44 ||
+		   ReadLE32(zip64End + 16) != 0 || ReadLE32(zip64End + 20) != 0 ||
+		   ReadLE64(zip64End + 24) != ReadLE64(zip64End + 32)){
+			fclose(file); return false;
+		}
+		entryCount = ReadLE64(zip64End + 32);
+		centralSize = ReadLE64(zip64End + 40);
+		centralOffset = ReadLE64(zip64End + 48);
+	}else if(ReadLE16(&tail[eocd + 4]) != 0 || ReadLE16(&tail[eocd + 6]) != 0 ||
+	         ReadLE16(&tail[eocd + 8]) != ReadLE16(&tail[eocd + 10])){
+		fclose(file); return false;
+	}
+	if(entryCount > 20000 || centralOffset > archiveSize ||
+	   centralSize > archiveSize - centralOffset || !SeekZipFile(file, centralOffset)){
+		fclose(file); return false;
+	}
+	uint64 centralEnd = centralOffset + centralSize;
+	for(uint64 i = 0; i < entryCount; i++){
+		unsigned char header[46];
+		if(fread(header, 1, sizeof(header), file) != sizeof(header) ||
+		   ReadLE32(header) != 0x02014B50)
+			break;
+		uint16 nameSize = ReadLE16(header + 28);
+		uint16 extraSize = ReadLE16(header + 30);
+		uint16 commentSize = ReadLE16(header + 32);
+		uint16 diskStart = ReadLE16(header + 34);
+		ReVCZipEntry entry;
+		entry.flags = ReadLE16(header + 8);
+		entry.method = ReadLE16(header + 10);
+		entry.crc32 = ReadLE32(header + 16);
+		entry.compressedSize = ReadLE32(header + 20);
+		entry.uncompressedSize = ReadLE32(header + 24);
+		entry.localHeaderOffset = ReadLE32(header + 42);
+		std::vector<char> name(nameSize + 1, '\0');
+		std::vector<unsigned char> extra(extraSize);
+		if((nameSize && fread(name.data(), 1, nameSize, file) != nameSize) ||
+		   (extraSize && fread(extra.data(), 1, extraSize, file) != extraSize))
+			break;
+		if(commentSize && fseek(file, commentSize, SEEK_CUR) != 0) break;
+		if(diskStart != 0 && diskStart != 0xFFFF) continue;
+		bool needUncompressed = entry.uncompressedSize == 0xFFFFFFFF;
+		bool needCompressed = entry.compressedSize == 0xFFFFFFFF;
+		bool needOffset = entry.localHeaderOffset == 0xFFFFFFFF;
+		if(needUncompressed || needCompressed || needOffset || diskStart == 0xFFFF){
+			size_t pos = 0;
+			bool validZip64 = false;
+			while(pos + 4 <= extra.size()){
+				uint16 id = ReadLE16(&extra[pos]);
+				uint16 length = ReadLE16(&extra[pos + 2]);
+				pos += 4;
+				if(pos + length > extra.size()) break;
+				if(id == 1){
+					size_t field = pos;
+					bool fieldsFit = true;
+					if(needUncompressed){ if(field + 8 > pos + length) fieldsFit = false; else { entry.uncompressedSize = ReadLE64(&extra[field]); field += 8; } }
+					if(fieldsFit && needCompressed){ if(field + 8 > pos + length) fieldsFit = false; else { entry.compressedSize = ReadLE64(&extra[field]); field += 8; } }
+					if(fieldsFit && needOffset){ if(field + 8 > pos + length) fieldsFit = false; else { entry.localHeaderOffset = ReadLE64(&extra[field]); field += 8; } }
+					if(fieldsFit && diskStart == 0xFFFF && (field + 4 > pos + length || ReadLE32(&extra[field]) != 0))
+						fieldsFit = false;
+					validZip64 = fieldsFit;
+					break;
+				}
+				pos += length;
+			}
+			if(!validZip64) continue;
+		}
+		entry.name.assign(name.data(), nameSize);
+		std::string normalized = NormalizeZipPath(entry.name);
+		if((normalized.compare(0, 10, "data/maps/") == 0 ||
+		    normalized == "data/peds.ide" || normalized == "data/vehicles.ide" ||
+		    normalized == "data/weapons.ide") &&
+		   (HasExtension(normalized, ".ide") || HasExtension(normalized, ".ipl")))
+			entries.push_back(entry);
+		uint64 position = 0;
+#ifdef _WIN32
+		__int64 current = _ftelli64(file);
+#else
+		long current = ftell(file);
+#endif
+		if(current < 0) break;
+		position = (uint64)current;
+		if(position > centralEnd) break;
+	}
+	fclose(file);
+	std::sort(entries.begin(), entries.end(), [](const ReVCZipEntry &a, const ReVCZipEntry &b) {
+		return NormalizeZipPath(a.name) < NormalizeZipPath(b.name);
+	});
+	return true;
+}
+
+static uint32
+ReVCZipCrc32(const unsigned char *data, size_t size)
+{
+	uint32 crc = 0xFFFFFFFF;
+	for(size_t i = 0; i < size; i++){
+		crc ^= data[i];
+		for(int bit = 0; bit < 8; bit++)
+			crc = (crc >> 1) ^ (0xEDB88320u & (0u - (crc & 1u)));
+	}
+	return ~crc;
+}
+
+static bool
+ExtractReVCZipEntry(const ReVCZipEntry &entry, std::vector<unsigned char> &output)
+{
+	const size_t maxMapFileSize = 64u * 1024u * 1024u;
+	if((entry.flags & 1) != 0 || entry.uncompressedSize > maxMapFileSize ||
+	   entry.compressedSize > maxMapFileSize)
+		return false;
+	FILE *file = fopen_ci("custom/common.zip", "rb");
+	if(file == nil)
+		return false;
+	if(!SeekZipFile(file, entry.localHeaderOffset)){ fclose(file); return false; }
+	unsigned char header[30];
+	if(fread(header, 1, sizeof(header), file) != sizeof(header) ||
+	   ReadLE32(header) != 0x04034B50){ fclose(file); return false; }
+	uint16 nameSize = ReadLE16(header + 26);
+	uint16 extraSize = ReadLE16(header + 28);
+	uint64 dataOffset = entry.localHeaderOffset + 30 + nameSize + extraSize;
+	if(dataOffset < entry.localHeaderOffset || !SeekZipFile(file, dataOffset)){
+		fclose(file); return false;
+	}
+	std::vector<unsigned char> compressed((size_t)entry.compressedSize);
+	if(!compressed.empty() && fread(compressed.data(), 1, compressed.size(), file) != compressed.size()){
+		fclose(file); return false;
+	}
+	fclose(file);
+	output.resize(entry.uncompressedSize);
+	if(output.empty())
+		return entry.method == 0 && entry.compressedSize == 0 && entry.crc32 == 0;
+	if(entry.method == 0){
+		if(entry.compressedSize != entry.uncompressedSize) return false;
+		memcpy(output.data(), compressed.data(), output.size());
+		return ReVCZipCrc32(output.data(), output.size()) == entry.crc32;
+	}
+	if(entry.method != 8) return false;
+	size_t decoded = tinfl_decompress_mem_to_mem(output.data(), output.size(),
+		compressed.data(), compressed.size(), TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF);
+	return decoded == output.size() && ReVCZipCrc32(output.data(), output.size()) == entry.crc32;
+}
+
+void
+LoadReVCWorld(void)
+{
+	std::vector<std::string> images, nativeIdes, ides, ipls;
+	std::vector<ReVCZipEntry> zipEntries;
+	CollectFilesRecursive("custom/img", ".img", images);
+	CollectFilesRecursive("data/maps", ".ide", nativeIdes);
+	CollectFilesRecursive("custom/data/maps", ".ide", ides);
+	CollectFilesRecursive("custom/data/maps", ".ipl", ipls);
+	std::sort(images.begin(), images.end());
+	std::sort(nativeIdes.begin(), nativeIdes.end());
+	std::sort(ides.begin(), ides.end());
+	std::sort(ipls.begin(), ipls.end());
+	bool hasCommonZip = ReadReVCCommonZip(zipEntries);
+
+	// reVC mounts every custom IMG before resolving IDE model names. Its base
+	// image (MODELS/GTA3.IMG) was mounted by LoadGame already.
+	for(size_t i = 0; i < images.size(); i++)
+		AddCdImage(images[i].c_str());
+
+	// The executable's map DAT is gone, but the original VC IDE files remain in
+	// many reVC installations and provide native model names/IDs to the editor.
+	// Load definitions only; native Vice City IPL placements are not part of
+	// reVC's world.
+	for(size_t i = 0; i < nativeIdes.size(); i++){
+		currentFile = NewGameFile(const_cast<char*>(nativeIdes[i].c_str()));
+		LoadObjectTypes(nativeIdes[i].c_str());
+	}
+
+	// Archive IDEs are loaded first so the ZIP's version wins over a same-path
+	// loose fallback, matching reVC's custom-world resolution order.
+	std::vector<std::string> loadedZipIdePaths;
+	for(size_t i = 0; i < zipEntries.size(); i++){
+		if(!HasExtension(zipEntries[i].name, ".ide")) continue;
+		std::vector<unsigned char> data;
+		if(!ExtractReVCZipEntry(zipEntries[i], data)){
+			log("reVC: failed to read common.zip entry %s\n", zipEntries[i].name.c_str());
+			continue;
+		}
+		std::string virtualPath = "custom/common.zip::" + zipEntries[i].name;
+		currentFile = NewGameFile(const_cast<char*>(virtualPath.c_str()));
+		LoadObjectTypesFromBuffer(virtualPath.c_str(), data.data(), data.size());
+		loadedZipIdePaths.push_back(NormalizeZipPath(zipEntries[i].name));
+	}
+	ides.erase(std::remove_if(ides.begin(), ides.end(), [&loadedZipIdePaths](const std::string &path) {
+		if(NormalizeZipPath(path).compare(0, 17, "custom/data/maps/") != 0) return false;
+		std::string alias = NormalizeZipPath(path.substr(7));
+		return std::find(loadedZipIdePaths.begin(), loadedZipIdePaths.end(), alias) != loadedZipIdePaths.end();
+	}), ides.end());
+	for(size_t i = 0; i < ides.size(); i++){
+		currentFile = NewGameFile(const_cast<char*>(ides[i].c_str()));
+		LoadObjectTypes(ides[i].c_str());
+	}
+	LoadModloaderDefinitionAdditions();
+
+	// reVC has no DEFAULT.DAT/GTA_VC.DAT to trigger the old first-IPL setup.
+	// Resolve IMG directories and collisions explicitly, before placements.
+	InitCdImages();
+	LoadAllCollisions();
+	std::vector<std::string> loadedZipIplPaths;
+	for(size_t i = 0; i < zipEntries.size(); i++){
+		if(!HasExtension(zipEntries[i].name, ".ipl")) continue;
+		std::vector<unsigned char> data;
+		if(!ExtractReVCZipEntry(zipEntries[i], data)){
+			log("reVC: failed to read common.zip entry %s\n", zipEntries[i].name.c_str());
+			continue;
+		}
+		std::string virtualPath = "ariane\\open_map_common_zip\\" + zipEntries[i].name;
+		currentFile = NewGameFile(const_cast<char*>(virtualPath.c_str()));
+		LoadSceneFromBuffer(virtualPath.c_str(), data.data(), data.size());
+		loadedZipIplPaths.push_back(NormalizeZipPath(zipEntries[i].name));
+	}
+	ipls.erase(std::remove_if(ipls.begin(), ipls.end(), [&loadedZipIplPaths](const std::string &path) {
+		if(NormalizeZipPath(path).compare(0, 17, "custom/data/maps/") != 0) return false;
+		std::string alias = NormalizeZipPath(path.substr(7));
+		return std::find(loadedZipIplPaths.begin(), loadedZipIplPaths.end(), alias) != loadedZipIplPaths.end();
+	}), ipls.end());
+	for(size_t i = 0; i < ipls.size(); i++){
+		currentFile = NewGameFile(const_cast<char*>(ipls[i].c_str()));
+		LoadScene(ipls[i].c_str());
+	}
+
+	log("reVC: loaded %u custom IMG(s), %u native IDE(s), %u loose IDE(s), %u loose IPL(s), %u common.zip map file(s)\n",
+	    (unsigned)images.size(), (unsigned)nativeIdes.size(), (unsigned)ides.size(),
+	    (unsigned)ipls.size(), (unsigned)zipEntries.size());
+	if(!hasCommonZip)
+		log("reVC: custom/common.zip missing or invalid; loaded loose custom/data/maps only\n");
+}
 
 static void
 LoadModloaderDefinitionAdditions(void)

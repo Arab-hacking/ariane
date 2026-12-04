@@ -645,7 +645,7 @@ Init(void)
 	static char windowTitle[256];
 	static bool saveHookRegistered;
 	snprintf(windowTitle, sizeof(windowTitle),
-		"Ariane %s [%s] - Map Editor (GTA III, VC, SA) by Dryxio",
+		"Ariane %s [%s] - Map Editor (GTA III, VC/reVC, SA) by Dryxio",
 		ARIANE_VERSION, ARIANE_CHANNEL_DISPLAY);
 	sk::globals.windowtitle = windowTitle;
 	sk::globals.width = 1280;
