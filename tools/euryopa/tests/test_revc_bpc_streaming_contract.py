@@ -52,6 +52,8 @@ class ReVCBpcStreamingTests(unittest.TestCase):
 
         self.assertIn("gameversion == GAME_SA || gameIsReVC", load_object)
         self.assertIn("NUMOBJECTDEFS = 200000", header)
+        load_instance = function_body(source, "\nLoadObjectInstance(char *line)\n")
+        self.assertIn("if(isSA() || gameIsReVC)", load_instance)
 
     def test_mod_is_decrypted_and_normalized_before_rw_stream_read(self):
         source = (ROOT / "tools/euryopa/objectdef.cpp").read_text()

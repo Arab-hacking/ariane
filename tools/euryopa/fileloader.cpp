@@ -486,7 +486,7 @@ LoadObjectInstance(char *line)
 	float sx, sy, sz;
 	int n;
 
-	if(isSA()){
+	if(isSA() || gameIsReVC){
 		n = sscanf(line, "%d %s %d  %f %f %f  %f %f %f %f  %d",
 		           &fi.objectId, model, &fi.area,
 		           &fi.position.x, &fi.position.y, &fi.position.z,
