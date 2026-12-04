@@ -183,8 +183,8 @@ void
 LoadObject(char *line)
 {
 	int id = -1;
-	char model[MODELNAMELEN];
-	char txd[MODELNAMELEN];
+	char model[MODELNAMELEN] = {};
+	char txd[MODELNAMELEN] = {};
 	int numAtomics = 1;
 	float dist[3] = { 0.0f, 0.0f, 0.0f };
 	int flags = 0;
@@ -193,7 +193,7 @@ LoadObject(char *line)
 	// SA first tries its native five-field format, then falls back to the
 	// III/VC multi-atomic form when the apparent draw distance is below 4.
 	// Stories Map Converter output relies on this compatibility behavior.
-	n = sscanf(line, "%d %s %s %f %d", &id, model, txd, dist, &flags);
+	n = sscanf(line, "%d %29s %29s %f %d", &id, model, txd, dist, &flags);
 	if((gameversion == GAME_SA || gameIsReVC) && n >= 4 && dist[0] >= 4.0f){
 		if(n == 4){
 			// Some mods leave editor notes where the flags field should be.
@@ -201,24 +201,24 @@ LoadObject(char *line)
 		}
 	}else{
 		// III/VC format, also accepted by SA as a compatibility fallback.
-		n = sscanf(line, "%d %s %s %d", &id, model, txd, &numAtomics);
+		n = sscanf(line, "%d %29s %29s %d", &id, model, txd, &numAtomics);
 		if(n != 4 || numAtomics < 1 || numAtomics > 3){
 			log("warning: invalid object definition ignored: %s\n", line);
 			return;
 		}
 		switch(numAtomics){
 		case 1:
-			n = sscanf(line, "%d %s %s %d %f %d",
+			n = sscanf(line, "%d %29s %29s %d %f %d",
 			           &id, model, txd, &numAtomics, dist, &flags);
 			if(n != 6) return;
 			break;
 		case 2:
-			n = sscanf(line, "%d %s %s %d %f %f %d",
+			n = sscanf(line, "%d %29s %29s %d %f %f %d",
 			           &id, model, txd, &numAtomics, dist, dist+1, &flags);
 			if(n != 7) return;
 			break;
 		case 3:
-			n = sscanf(line, "%d %s %s %d %f %f %f %d",
+			n = sscanf(line, "%d %29s %29s %d %f %f %f %d",
 			           &id, model, txd, &numAtomics, dist, dist+1, dist+2, &flags);
 			if(n != 8) return;
 			break;
@@ -244,38 +244,39 @@ LoadObject(char *line)
 void
 LoadTimeObject(char *line)
 {
-	int id;
-	char model[MODELNAMELEN];
-	char txd[MODELNAMELEN];
-	int numAtomics;
-	float dist[3];
-	int flags;
-	int timeOn, timeOff;
+	int id = -1;
+	char model[MODELNAMELEN] = {};
+	char txd[MODELNAMELEN] = {};
+	int numAtomics = 1;
+	float dist[3] = { 0.0f, 0.0f, 0.0f };
+	int flags = 0;
+	int timeOn = 0, timeOff = 0;
 	int n;
 
-	// SA format
-	numAtomics = 1;
-	timeOn = 0;
-	timeOff = 0;
-	n = sscanf(line, "%d %s %s %f %d %d %d", &id, model, txd, dist, &flags, &timeOn, &timeOff);
-	if(gameversion != GAME_SA || n != 7 || dist[0] < 4){
-		// III and VC format
-		sscanf(line, "%d %s %s %d", &id, model, txd, &numAtomics);
+	// SA/reVC format, with the III/VC multi-atomic form as fallback.
+	n = sscanf(line, "%d %29s %29s %f %d %d %d", &id, model, txd, dist, &flags, &timeOn, &timeOff);
+	if(!((gameversion == GAME_SA || gameIsReVC) && n >= 4 && dist[0] >= 4.0f)){
+		numAtomics = 0;
+		n = sscanf(line, "%d %29s %29s %d", &id, model, txd, &numAtomics);
+		if(n != 4 || numAtomics < 1 || numAtomics > 3){
+			log("warning: invalid timed object definition ignored: %s\n", line);
+			return;
+		}
 		switch(numAtomics){
 		case 1:
-			sscanf(line, "%d %s %s %d %f %d %d %d",
-			       &id, model, txd, &numAtomics, dist, &flags,
-			       &timeOn, &timeOff);
+			n = sscanf(line, "%d %29s %29s %d %f %d %d %d",
+			           &id, model, txd, &numAtomics, dist, &flags, &timeOn, &timeOff);
+			if(n != 8) return;
 			break;
 		case 2:
-			sscanf(line, "%d %s %s %d %f %f %d %d %d",
-			       &id, model, txd, &numAtomics, dist, dist+1, &flags,
-			       &timeOn, &timeOff);
+			n = sscanf(line, "%d %29s %29s %d %f %f %d %d %d",
+			           &id, model, txd, &numAtomics, dist, dist+1, &flags, &timeOn, &timeOff);
+			if(n != 9) return;
 			break;
 		case 3:
-			sscanf(line, "%d %s %s %d %f %f %f %d %d %d",
-			       &id, model, txd, &numAtomics, dist, dist+1, dist+2, &flags,
-			       &timeOn, &timeOff);
+			n = sscanf(line, "%d %29s %29s %d %f %f %f %d %d %d",
+			           &id, model, txd, &numAtomics, dist, dist+1, dist+2, &flags, &timeOn, &timeOff);
+			if(n != 10) return;
 			break;
 		}
 	}
@@ -301,14 +302,15 @@ LoadTimeObject(char *line)
 void
 LoadAnimatedObject(char *line)
 {
-	int id;
-	char model[MODELNAMELEN];
-	char txd[MODELNAMELEN];
-	char anim[MODELNAMELEN];
-	float dist;
-	int flags;
+	int id = -1;
+	char model[MODELNAMELEN] = {};
+	char txd[MODELNAMELEN] = {};
+	char anim[MODELNAMELEN] = {};
+	float dist = 0.0f;
+	int flags = 0;
 
-	sscanf(line, "%d %s %s %s %f %d", &id, model, txd, anim, &dist, &flags);
+	if(sscanf(line, "%d %29s %29s %29s %f %d", &id, model, txd, anim, &dist, &flags) != 6)
+		return;
 
 	ObjectDef *obj = AddObjectDef(id);
 	if(obj == nil) return;
@@ -340,7 +342,7 @@ LoadPathLine(char *line)
 	node.density = 1.0f;
 	if(isIII()){
 		if(connectionID == -1){
-			sscanf(line, "%s %d %s", type, &pathID, model);
+			sscanf(line, "%19s %d %29s", type, &pathID, model);
 			pathtype = strcmp(type, "ped") == 0 ? PedPath : CarPath;
 			connectionID = 0;
 		}else{
@@ -377,40 +379,53 @@ LoadPathLine(char *line)
 }
 
 static int
-readString(char *line, char *buf)
+readString(char *line, char *buf, size_t size)
 {
-	char *p;
-	char *lp = line;
-	while(*lp++ != '"');
-	p = buf;
-	while(*lp != '"') *p++ = *lp++;
-	*p = '\0';
-	return ++lp-line;
+	char *open = strchr(line, '"');
+	if(size == 0)
+		return 0;
+	buf[0] = '\0';
+	if(open == nil)
+		return -1;
+	char *close = strchr(open + 1, '"');
+	if(close == nil)
+		return -1;
+	size_t length = (size_t)(close - open - 1);
+	if(length >= size)
+		length = size - 1;
+	memcpy(buf, open + 1, length);
+	buf[length] = '\0';
+	return (int)(close + 1 - line);
 }
 
 void
 Load2dEffect(char *line)
 {
-	Effect e;
-	int r,g,b,a;
-	int n;
+	Effect e = {};
+	int r = 0, g = 0, b = 0, a = 0;
+	int n = 0;
 
 	// no SA support for now
 	if(isSA())
 		return;
 
-	sscanf(line, "%d %f %f %f %d %d %d %d %d%n",
+	if(sscanf(line, "%d %f %f %f %d %d %d %d %d%n",
 		&e.id, &e.pos.x, &e.pos.y, &e.pos.z,
-		&r, &g, &b, &a, &e.type, &n);
+		&r, &g, &b, &a, &e.type, &n) != 9)
+		return;
 	e.col.red = r;
 	e.col.green = g;
 	e.col.blue = b;
 	e.col.alpha = a;
 	line += n;
 	switch(e.type){
-	case FX_LIGHT:
-		line += readString(line, e.light.coronaTex);
-		line += readString(line, e.light.shadowTex);
+	case FX_LIGHT: {
+		int consumed = readString(line, e.light.coronaTex, sizeof(e.light.coronaTex));
+		if(consumed < 0) return;
+		line += consumed;
+		consumed = readString(line, e.light.shadowTex, sizeof(e.light.shadowTex));
+		if(consumed < 0) return;
+		line += consumed;
 		sscanf(line, "%f %f %f %f %d %d %d %d %d",
 			&e.light.lodDist,
 			&e.light.size,
@@ -422,6 +437,7 @@ Load2dEffect(char *line)
 			&e.light.lensFlareType,
 			&e.light.flags);
 		break;
+	}
 
 	case FX_PARTICLE:
 		sscanf(line, "%d %f %f %f %f",
@@ -458,9 +474,10 @@ Load2dEffect(char *line)
 void
 LoadTXDParent(char *line)
 {
-	char child[MODELNAMELEN], parent[MODELNAMELEN];
+	char child[MODELNAMELEN] = {}, parent[MODELNAMELEN] = {};
 
-	sscanf(line, "%s %s", child, parent);
+	if(sscanf(line, "%29s %29s", child, parent) != 2)
+		return;
 	TxdSetParent(child, parent);
 }
 
@@ -487,7 +504,7 @@ LoadObjectInstance(char *line)
 	int n;
 
 	if(isSA() || gameIsReVC){
-		n = sscanf(line, "%d %s %d  %f %f %f  %f %f %f %f  %d",
+		n = sscanf(line, "%d %29s %d  %f %f %f  %f %f %f %f  %d",
 		           &fi.objectId, model, &fi.area,
 		           &fi.position.x, &fi.position.y, &fi.position.z,
 		           &fi.rotation.x, &fi.rotation.y, &fi.rotation.z, &fi.rotation.w,
@@ -499,13 +516,13 @@ LoadObjectInstance(char *line)
 			return;
 		}
 	}else{
-		n = sscanf(line, "%d %s %f  %f %f %f  %f %f %f  %f %f %f %f",
+		n = sscanf(line, "%d %29s %f  %f %f %f  %f %f %f  %f %f %f %f",
 		       &fi.objectId, model, &areaf,
 		       &fi.position.x, &fi.position.y, &fi.position.z,
 		       &sx, &sy, &sz,
 		       &fi.rotation.x, &fi.rotation.y, &fi.rotation.z, &fi.rotation.w);
 		if(n != 13){
-			n = sscanf(line, "%d %s  %f %f %f  %f %f %f  %f %f %f %f",
+			n = sscanf(line, "%d %29s  %f %f %f  %f %f %f  %f %f %f %f",
 			           &fi.objectId, model,
 			           &fi.position.x, &fi.position.y, &fi.position.z,
 			           &sx, &sy, &sz,
@@ -1744,6 +1761,7 @@ LoadReVCWorld(void)
 		std::string virtualPath = "custom/common.bpc::" + ideEntries[i].name;
 		currentFile = NewGameFile(const_cast<char*>(virtualPath.c_str()));
 		LoadObjectTypesFromBuffer(virtualPath.c_str(), data.data(), data.size());
+		log("reVC: finished IDE %s\n", ideEntries[i].name.c_str());
 	}
 
 	// reVC has no DEFAULT.DAT/GTA_VC.DAT to trigger the old first-IPL setup.

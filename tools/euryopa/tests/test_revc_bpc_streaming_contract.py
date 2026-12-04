@@ -29,6 +29,7 @@ class ReVCBpcStreamingTests(unittest.TestCase):
         self.assertIn("ReadReVCBpcArchive(zipEntries", body)
         self.assertIn("ExtractReVCBpcEntry(ideEntries[i]", body)
         self.assertIn("ExtractReVCBpcEntry(iplEntries[i]", body)
+        self.assertIn("reVC: finished IDE %s", body)
         self.assertNotIn("common.zip", body)
         self.assertNotIn('CollectFilesRecursive("data/maps"', body)
         self.assertNotIn('CollectFilesRecursive("custom/data/maps"', body)
@@ -54,6 +55,11 @@ class ReVCBpcStreamingTests(unittest.TestCase):
         self.assertIn("NUMOBJECTDEFS = 200000", header)
         load_instance = function_body(source, "\nLoadObjectInstance(char *line)\n")
         self.assertIn("if(isSA() || gameIsReVC)", load_instance)
+        load_time_object = function_body(source, "\nLoadTimeObject(char *line)\n")
+        self.assertIn("gameIsReVC", load_time_object)
+        load_animated_object = function_body(source, "\nLoadAnimatedObject(char *line)\n")
+        self.assertIn("!= 6", load_animated_object)
+        self.assertIn('"%d %29s %29s %f %d"', load_object)
 
     def test_mod_is_decrypted_and_normalized_before_rw_stream_read(self):
         source = (ROOT / "tools/euryopa/objectdef.cpp").read_text()
