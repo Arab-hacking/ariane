@@ -25,12 +25,12 @@ jobs:
 
     steps:
       - name: Checkout ariane
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           path: ariane
 
       - name: Checkout librw
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           repository: Southland-FR/librw
           ref: ${{ env.LIBRW_REF }}
@@ -96,7 +96,7 @@ jobs:
           Copy-Item "docs/testing/detached-panels.md" "bin/win-amd64-d3d9/Release/TESTING.md"
 
       - name: Upload euryopa.exe
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v5
         with:
           name: ariane-windows-d3d9
           path: |
@@ -129,12 +129,12 @@ jobs:
 
     steps:
       - name: Checkout ariane
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           path: ariane
 
       - name: Checkout librw
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           repository: Southland-FR/librw
           ref: ${{ env.LIBRW_REF }}
@@ -210,7 +210,7 @@ jobs:
           sha256sum ariane-linux-x64.tar.gz > ariane-linux-x64.tar.gz.sha256
 
       - name: Upload Linux artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v5
         with:
           name: ariane-linux-x64
           path: |
