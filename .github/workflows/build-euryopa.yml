@@ -1,11 +1,16 @@
-name: Build Euryopa
+name: Build Ariane
 
 on:
+  # Build every pushed branch so feature branches receive downloadable
+  # Windows and Linux binaries before they are merged.
   push:
-    branches: [master, PE]
+    branches: ["**"]
   pull_request:
-    branches: [master, PE]
   workflow_dispatch:
+
+concurrency:
+  group: build-ariane-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: write
@@ -102,7 +107,7 @@ jobs:
           retention-days: 14
 
       - name: Create GitHub Release
-        if: github.event_name == 'push'
+        if: github.event_name == 'push' && (github.ref_name == 'master' || github.ref_name == 'PE')
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.version.outputs.tag }}
@@ -139,6 +144,17 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install --yes libgl1-mesa-dev libglfw3-dev xauth xvfb
+
+      - name: Run Black Russia asset tests
+        working-directory: ariane
+        run: |
+          g++ -std=c++14 -O2 -I. -Itools/euryopa/brassets \
+            tools/euryopa/tests/brassets_tests.cpp \
+            tools/euryopa/brassets/BpcArchive.cpp \
+            tools/euryopa/brassets/third_party/astc_decomp.cpp \
+            tools/euryopa/brassets/third_party/PVRTDecompress.cpp \
+            -o /tmp/brassets_tests
+          /tmp/brassets_tests
 
       - name: Install Premake5
         run: |
