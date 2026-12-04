@@ -1,4 +1,5 @@
 #include "euryopa.h"
+#include "brassets/BrAssetIntegration.h"
 #include "modloader.h"
 
 static ObjectDef *objdefs[NUMOBJECTDEFS];
@@ -306,9 +307,10 @@ loadclump(rw::Stream *stream)
 void
 ObjectDef::LoadAtomic(void)
 {
-	uint8 *buffer;
-	int size;
+	uint8 *buffer = nil;
+	int size = 0;
 	bool looseFile = false;
+	std::vector<std::uint8_t> brModel;
 	rw::StreamMemory stream;
 	rw::Clump *clump;
 	rw::Atomic *atomic;
@@ -321,9 +323,18 @@ ObjectDef::LoadAtomic(void)
 	if(loosePath){
 		buffer = ReadLooseFile(loosePath, &size);
 		looseFile = true;
+	}else if(BrAssetsHasModel(this->m_name)){
+		std::string error;
+		if(BrAssetsReadModel(this->m_name, brModel, &error)){
+			buffer = brModel.data();
+			size = (int)brModel.size();
+		}else{
+			log("BR model %s: %s\n", this->m_name, error.c_str());
+		}
 	}else{
 		buffer = ReadFileFromImage(this->m_imageIndex, &size);
 	}
+	if(buffer == nil || size <= 0){ CantLoad(); return; }
 	stream.open((uint8*)buffer, size);
 	clump = loadclump(&stream);
 	if(clump){
@@ -357,9 +368,10 @@ ObjectDef::LoadAtomic(void)
 void
 ObjectDef::LoadClump(void)
 {
-	uint8 *buffer;
-	int size;
+	uint8 *buffer = nil;
+	int size = 0;
 	bool looseFile = false;
+	std::vector<std::uint8_t> brModel;
 	rw::StreamMemory stream;
 	rw::Clump *clump;
 	rw::Atomic *atomic;
@@ -369,9 +381,18 @@ ObjectDef::LoadClump(void)
 	if(loosePath){
 		buffer = ReadLooseFile(loosePath, &size);
 		looseFile = true;
+	}else if(BrAssetsHasModel(this->m_name)){
+		std::string error;
+		if(BrAssetsReadModel(this->m_name, brModel, &error)){
+			buffer = brModel.data();
+			size = (int)brModel.size();
+		}else{
+			log("BR model %s: %s\n", this->m_name, error.c_str());
+		}
 	}else{
 		buffer = ReadFileFromImage(this->m_imageIndex, &size);
 	}
+	if(buffer == nil || size <= 0){ CantLoad(); return; }
 	stream.open((uint8*)buffer, size);
 	clump = loadclump(&stream);
 	if(clump){
@@ -402,8 +423,9 @@ ObjectDef::Load(void)
 		return;
 
 	bool hasLooseDff = ModloaderFindOverride(this->m_name, "dff") != nil;
+	bool hasBrModel = BrAssetsHasModel(this->m_name);
 
-	if(this->m_imageIndex < 0 && !hasLooseDff){
+	if(this->m_imageIndex < 0 && !hasLooseDff && !hasBrModel){
 		log("warning: no streaming info for object %s %d %X\n", this->m_name, this->m_id, this->m_imageIndex);
 		CantLoad();
 		return;

@@ -296,8 +296,10 @@ project "euryopa"
 		includedirs { path.join(Librw, "skeleton/imgui") }
 		links { "dwmapi" }
 	filter {}
-	includedirs { "tools/euryopa" }
-	files { "tools/euryopa/minilzo/minilzo.c" }
+	includedirs { "tools/euryopa", "tools/euryopa/brassets" }
+	files { "tools/euryopa/minilzo/minilzo.c",
+	        "tools/euryopa/brassets/**.cpp",
+	        "tools/euryopa/brassets/**.h" }
 	removeplatforms { "*null" }
 	removeplatforms { "ps2" }
 

@@ -1,4 +1,6 @@
 #include "euryopa.h"
+#include "brassets/BrAssetIntegration.h"
+#include "brassets/BpcPipeline.h"
 #include "modloader.h"
 #include <algorithm>
 #include <ctime>
@@ -457,6 +459,7 @@ LoadObjectInstance(char *line)
 
 	FileObjectInstance fi = {};
 	fi.lod = -1;
+	rw::V3d objectScale = { 1.0f, 1.0f, 1.0f };
 
 	char model[MODELNAMELEN];
 	float areaf;
@@ -464,16 +467,39 @@ LoadObjectInstance(char *line)
 	int n;
 
 	if(isSA()){
-		n = sscanf(line, "%d %s %d  %f %f %f  %f %f %f %f  %d",
-		           &fi.objectId, model, &fi.area,
-		           &fi.position.x, &fi.position.y, &fi.position.z,
-		           &fi.rotation.x, &fi.rotation.y, &fi.rotation.z, &fi.rotation.w,
-		           &fi.lod);
-		if(n != 11){
-			log("warning: invalid object instance ignored: %s\n", line);
-			tmpInsts.push_back(nil);
-			iplInstCounter++;
-			return;
+		if(BrAssetsIsActive()){
+			// BR accepts either SA's final LOD value (which it deliberately
+			// discards) or three per-axis scale values. LOD association comes
+			// from data/lods.info rather than the IPL ordinal.
+			float tail[3] = { 1.0f, 1.0f, 1.0f };
+			n = sscanf(line, "%d %s %d  %f %f %f  %f %f %f %f  %f %f %f",
+			           &fi.objectId, model, &fi.area,
+			           &fi.position.x, &fi.position.y, &fi.position.z,
+			           &fi.rotation.x, &fi.rotation.y, &fi.rotation.z, &fi.rotation.w,
+			           &tail[0], &tail[1], &tail[2]);
+			if(n == 13){
+				objectScale = { tail[0], tail[1], tail[2] };
+			}else if(n == 11){
+				objectScale = { 1.0f, 1.0f, 1.0f };
+			}else{
+				log("warning: invalid BR object instance ignored: %s\n", line);
+				tmpInsts.push_back(nil);
+				iplInstCounter++;
+				return;
+			}
+			fi.lod = -1;
+		}else{
+			n = sscanf(line, "%d %s %d  %f %f %f  %f %f %f %f  %d",
+			           &fi.objectId, model, &fi.area,
+			           &fi.position.x, &fi.position.y, &fi.position.z,
+			           &fi.rotation.x, &fi.rotation.y, &fi.rotation.z, &fi.rotation.w,
+			           &fi.lod);
+			if(n != 11){
+				log("warning: invalid object instance ignored: %s\n", line);
+				tmpInsts.push_back(nil);
+				iplInstCounter++;
+				return;
+			}
 		}
 	}else{
 		n = sscanf(line, "%d %s %f  %f %f %f  %f %f %f  %f %f %f %f",
@@ -507,6 +533,8 @@ LoadObjectInstance(char *line)
 
 	ObjectInst *inst = AddInstance();
 	inst->Init(&fi);
+	inst->m_scale = objectScale;
+	inst->UpdateMatrix();
 	inst->m_iplIndex = iplInstCounter++;
 
 	if(!isSA() && obj->m_isBigBuilding)
@@ -958,6 +986,7 @@ LoadCollisionFile(const char *path)
 
 static bool haveFinishedDefinitions;
 static bool haveLoadedModloaderDefinitionAdditions;
+static bool haveLoadedBrCollisions;
 
 static void
 LoadModloaderDefinitionAdditions(void)
@@ -1035,6 +1064,15 @@ LoadLevel(const char *filename)
 				LoadAllCollisions();
 				haveFinishedDefinitions = true;
 			}
+			if(BrAssetsIsActive() && !haveLoadedBrCollisions &&
+			   (rw::strcmp_ci(filename, "data/config.dat") == 0 || rw::strcmp_ci(filename, "data\\config.dat") == 0)){
+				char collisionPath[1024];
+				if(BrAssetsBuildCollisionFile(collisionPath, sizeof(collisionPath))){
+					currentFile = NewGameFile((char*)"brassets/collisions.col");
+					LoadCollisionFile(collisionPath);
+				}
+				haveLoadedBrCollisions = true;
+			}
 
 			strncpy(path, line+4, 256);
 			currentFile = NewGameFile(path);
@@ -1047,7 +1085,8 @@ LoadLevel(const char *filename)
 		}else if(strncmp(line, "SPLASH", 6) == 0){
 //			printf("[SPLASH %s]\n", line+7);
 		}else if(strncmp(line, "CDIMAGE", 7) == 0){
-			AddCdImage(line+8);
+			if(!(BrAssetsIsActive() && bpcpipeline::EndsWithCI(line+8, ".bpc")))
+				AddCdImage(line+8);
 		}else if(strncmp(line, "IMG", 3) == 0){
 			AddCdImage(line+4);
 		}
@@ -1481,6 +1520,13 @@ FormatInstLine(char *dst, size_t size, ObjectInst *inst, int lodIdx, bool delete
 
 	const char *prefix = deleted ? "# " : "";
 	if(isSA()){
+		if(BrAssetsIsActive())
+			return snprintf(dst, size, "%s%d, %s, %d, %f, %f, %f, %f, %f, %f, %f, %f, %f, %f\n",
+				prefix,
+				inst->m_objectId, obj->m_name, area,
+				inst->m_translation.x, inst->m_translation.y, inst->m_translation.z,
+				inst->m_rotation.x, inst->m_rotation.y, inst->m_rotation.z, inst->m_rotation.w,
+				inst->m_scale.x, inst->m_scale.y, inst->m_scale.z);
 		return snprintf(dst, size, "%s%d, %s, %d, %f, %f, %f, %f, %f, %f, %f, %d\n",
 			prefix,
 			inst->m_objectId, obj->m_name, area,

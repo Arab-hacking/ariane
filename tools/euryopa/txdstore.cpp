@@ -1,5 +1,6 @@
 #include "euryopa.h"
 #include "modloader.h"
+#include "brassets/BrAssetIntegration.h"
 
 static TxdDef txdlist[NUMTEXDICTS];
 static int numTxds;
@@ -341,6 +342,8 @@ TxdStoreFindCB(const char *name)
 		if(tex) return tex;
 		txd = *PLUGINOFFSET(rw::TexDictionary*, txd, txdStoreOffset);
 	}
+	tex = BrAssetsFindOrCreateTexture(name);
+	if(tex) return tex;
 	LogMissingTexture(name);
 	return nil;
 }

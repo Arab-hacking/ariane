@@ -824,6 +824,13 @@ ObjectInst::UpdateMatrix(void)
 	}else{
 		m_matrix.rotate(conj(m_rotation), rw::COMBINEREPLACE);
 	}
+	// Black Russia's extended IPL stores non-uniform scale after the
+	// quaternion. Scale the local basis so rendering, bounds and picking all
+	// observe the same transform.
+	m_matrix.right.x *= m_scale.x; m_matrix.right.y *= m_scale.x; m_matrix.right.z *= m_scale.x;
+	m_matrix.up.x *= m_scale.y; m_matrix.up.y *= m_scale.y; m_matrix.up.z *= m_scale.y;
+	m_matrix.at.x *= m_scale.z; m_matrix.at.y *= m_scale.z; m_matrix.at.z *= m_scale.z;
+	m_matrix.flags &= ~rw::Matrix::TYPEORTHONORMAL;
 	m_matrix.translate(&m_translation, rw::COMBINEPOSTCONCAT);
 }
 
@@ -2596,6 +2603,7 @@ AddInstance(void)
 
 	ObjectInst *inst = new ObjectInst;
 	memset(inst, 0, sizeof(ObjectInst));
+	inst->m_scale = { 1.0f, 1.0f, 1.0f };
 	inst->m_id = id++;
 	inst->m_imageIndex = -1;
 	inst->m_binInstIndex = -1;
@@ -2661,6 +2669,7 @@ cloneInstanceWithObjectId(ObjectInst *src, GameFile *dstFile, int iplIndex, rw::
 	inst->m_objectId = objectId;
 	inst->m_area = src->m_area;
 	inst->m_rotation = src->m_rotation;
+	inst->m_scale = src->m_scale;
 	inst->m_translation.x = src->m_translation.x + offset.x;
 	inst->m_translation.y = src->m_translation.y + offset.y;
 	inst->m_translation.z = src->m_translation.z + offset.z;

@@ -1,5 +1,6 @@
 #include "euryopa.h"
 #include "modloader.h"
+#include "brassets/BrAssetIntegration.h"
 #include <limits.h>
 #include <algorithm>
 #include <stdlib.h>
@@ -2189,7 +2190,14 @@ LoadGame(void)
 //	SetCurrentDirectory("C:/Users/aap/games/gtasa");
 
 	SAPaths::Reset();
+	// Mount Black Russia archives before version detection. common.bpc may be
+	// the only source of data/config.dat, IDE and IPL files.
+	BrAssetsInitialise();
 	FindVersion();
+	if(gameversion == GAME_NA && BrAssetsIsActive()){
+		gameversion = GAME_SA;
+		gameplatform = PLATFORM_PC;
+	}
 	ModloaderInit();
 	switch(gameversion){
 	case GAME_III: debug("found III!\n"); break;
@@ -2254,6 +2262,8 @@ LoadGame(void)
 	case GAME_LCS: FileLoader::LoadLevel("data/gta_lcs.dat"); break;
 	case GAME_VCS: FileLoader::LoadLevel("data/gta_vcs.dat"); break;
 	}
+	if(BrAssetsIsActive())
+		FileLoader::LoadLevel("data/config.dat");
 
 	if(ModloaderIsActive()){
 		ModloaderDatEntry entries[256];

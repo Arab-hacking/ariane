@@ -3,6 +3,7 @@
 #include "updater.h"
 #include "telemetry.h"
 #include "modloader.h"
+#include "brassets/BrAssetIntegration.h"
 #include <stdlib.h>
 
 #ifdef _WIN32
@@ -411,9 +412,18 @@ fopen_ci(const char *path, const char *mode)
 	if(redirect)
 		return fopen(redirect, mode);
 	char cipath[1024];
-	strncpy(cipath, path, 1024);
+	strncpy(cipath, path, sizeof(cipath)-1);
+	cipath[sizeof(cipath)-1] = '\0';
 	rw::makePath(cipath);
-	return fopen(cipath, mode);
+	FILE *file = fopen(cipath, mode);
+	if(file)
+		return file;
+	// common.bpc is extracted into Ariane's private cache after its ZIP/XOR/CRC
+	// validation. This fallback lets all existing text and binary loaders use
+	// the archive without coupling them to the container implementation.
+	if(mode && mode[0] == 'r' && BrAssetsResolveCommonPath(path, cipath, sizeof(cipath)))
+		return fopen(cipath, mode);
+	return nil;
 }
 
 bool
@@ -860,11 +870,12 @@ AppEventHandler(sk::Event e, void *param)
 			return EVENTERROR;
 		ApplyInitialEditorWindowState();
 		return EVENTPROCESSED;
-#if defined(_WIN32) && defined(RW_D3D9)
 	case RWTERMINATE:
+#if defined(_WIN32) && defined(RW_D3D9)
 		ImGui_ImplRW_Shutdown();
-		return EVENTNOTPROCESSED; // skeleton terminates librw after the GUI releases its device
 #endif
+		BrAssetsShutdown();
+		return EVENTNOTPROCESSED; // skeleton terminates librw after clients release their resources
 	case PLUGINATTACH:
 		return attachPlugins() ? EVENTPROCESSED : EVENTERROR;
 	case KEYDOWN:

@@ -706,6 +706,7 @@ struct ObjectInst
 {
 	rw::V3d m_translation;
 	rw::Quat m_rotation;
+	rw::V3d m_scale;
 	// cached form of the above
 	rw::Matrix m_matrix;
 	int m_objectId;
