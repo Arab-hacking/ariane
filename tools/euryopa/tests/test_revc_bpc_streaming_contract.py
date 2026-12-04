@@ -61,6 +61,20 @@ class ReVCBpcStreamingTests(unittest.TestCase):
         self.assertIn("!= 6", load_animated_object)
         self.assertIn('"%d %29s %29s %f %d"', load_object)
 
+    def test_revc_lod_setup_avoids_quadratic_name_matching_and_streams_in_batches(self):
+        objectdef = (ROOT / "tools/euryopa/objectdef.cpp").read_text()
+        setup_lod = function_body(objectdef, "ObjectDef::SetupBigBuilding(int first, int last)")
+        cdimage = (ROOT / "tools/euryopa/cdimage.cpp").read_text()
+        request = function_body(cdimage, "LoadRequestedObjectBatch(int maxObjects)")
+        fileloader = (ROOT / "tools/euryopa/fileloader.cpp").read_text()
+        main = (ROOT / "tools/euryopa/euryopa.cpp").read_text()
+
+        self.assertIn("!gameIsReVC", setup_lod)
+        self.assertIn("requestedObjects[id]", cdimage)
+        self.assertIn("processed < maxObjects", request)
+        self.assertIn("LoadRequestedObjectBatch(2)", main)
+        self.assertIn("if(isSA() || gameIsReVC)", fileloader)
+
     def test_mod_is_decrypted_and_normalized_before_rw_stream_read(self):
         source = (ROOT / "tools/euryopa/objectdef.cpp").read_text()
         body = function_body(source, "ReadObjectModelData(ObjectDef *obj")

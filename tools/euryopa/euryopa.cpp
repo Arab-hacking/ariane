@@ -2697,7 +2697,9 @@ Draw(void)
 		}
 	}
 
-	LoadAllRequestedObjects();
+	// Stream only a small number of visible models per frame so large reVC
+	// scenes do not stall the render loop while synchronously reading archives.
+	LoadRequestedObjectBatch(2);
 	BuildRenderList();
 	if(frameCounter == 0)
 		debug("Draw: render list built\n");

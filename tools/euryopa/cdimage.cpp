@@ -76,6 +76,7 @@ static uint32 compressionBufSize;
 static uint8 *looseOverrideBuffer;
 
 static CPtrList requestList;
+static bool requestedObjects[NUMOBJECTDEFS];
 
 static const char*
 GetDirEntryExtension(const DirEntry *de)
@@ -1022,19 +1023,33 @@ BuildModloaderImageEntryExportPath(int i, char *dst, size_t size)
 void
 RequestObject(int id)
 {
+	if(id < 0 || id >= NUMOBJECTDEFS || requestedObjects[id])
+		return;
+	requestedObjects[id] = true;
 	requestList.InsertItem((void*)(uintptr)id);
+}
+
+void
+LoadRequestedObjectBatch(int maxObjects)
+{
+	CPtrNode *p = requestList.first;
+	int processed = 0;
+	while(p && processed < maxObjects){
+		CPtrNode *next = p->next;
+		int id = (int)(uintptr)p->item;
+		requestList.DeleteNode(p);
+		if(id >= 0 && id < NUMOBJECTDEFS)
+			requestedObjects[id] = false;
+		ObjectDef *obj = GetObjectDef(id);
+		if(obj && !obj->IsLoaded())
+			obj->Load();
+		processed++;
+		p = next;
+	}
 }
 
 void
 LoadAllRequestedObjects(void)
 {
-	CPtrNode *p;
-	int id;
-	for(p = requestList.first; p; p = p->next){
-		id = (int)(uintptr)p->item;
-		ObjectDef *obj = GetObjectDef(id);
-		if(obj && !obj->IsLoaded())
-			obj->Load();
-	}
-	requestList.Flush();
+	LoadRequestedObjectBatch(NUMOBJECTDEFS);
 }

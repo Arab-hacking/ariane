@@ -549,10 +549,10 @@ LoadObjectInstance(char *line)
 	inst->Init(&fi);
 	inst->m_iplIndex = iplInstCounter++;
 
-	if(!isSA() && obj->m_isBigBuilding)
+	if(!isSA() && !gameIsReVC && obj->m_isBigBuilding)
 		inst->SetupBigBuilding();
 
-	if(isSA())
+	if(isSA() || gameIsReVC)
 		tmpInsts.push_back(inst);
 
 	inst->m_file = currentFile;
@@ -845,7 +845,7 @@ LoadSceneFromStream(const char *filename, FILE *stream, bool loadRelatedStreamin
 	iplInstCounter = 0;
 	LoadDataFileStream(stream, filename, iplDesc);
 
-	if(isSA()){
+	if(isSA() || gameIsReVC){
 		int i = -1;
 		if(tmpInsts.size()){
 			i = AddInstArraySlot((int)tmpInsts.size());

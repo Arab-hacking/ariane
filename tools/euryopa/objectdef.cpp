@@ -566,7 +566,7 @@ ObjectDef::SetupBigBuilding(int first, int last)
 		m_isBigBuilding = true;
 
 	// in SA level of detail is handled by instances
-	if(!isSA() && m_isBigBuilding && m_relatedModel == nil){
+	if(!isSA() && !gameIsReVC && m_isBigBuilding && m_relatedModel == nil){
 		hqobj = FindRelatedObject(this, first, last);
 		if(hqobj){
 			hqobj->m_relatedModel = this;

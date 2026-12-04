@@ -561,6 +561,7 @@ bool GetPreviousCdImageEntryIndex(int i, int *outIndex);
 bool WriteFileToImage(int i, uint8 *data, int size);
 bool BuildModloaderImageEntryExportPath(int i, char *dst, size_t size);
 void RequestObject(int id);
+void LoadRequestedObjectBatch(int maxObjects);
 void LoadAllRequestedObjects(void);
 
 
