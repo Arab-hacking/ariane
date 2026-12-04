@@ -724,6 +724,8 @@ struct ObjectInst
 	void *m_rwObject;
 	bool m_isBigBuilding;
 	uint16 m_scanCode;
+	uint32 m_visibilityStateFrame;
+	uint32 m_highlightStateFrame;
 
 	// SA only
 	int m_lodId;
@@ -1138,6 +1140,8 @@ void MakeLeedsPipe(void);
 void RegisterPipes(void);
 void RenderInit(void);
 void BuildRenderList(void);
+void EnsureObjectInstVisibilityFrame(ObjectInst *inst);
+void EnsureObjectInstHighlightFrame(ObjectInst *inst);
 void RenderOpaque(void);
 void RenderTransparent(void);
 void RenderEverything(void);

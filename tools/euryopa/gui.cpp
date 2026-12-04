@@ -5175,8 +5175,10 @@ uiFilteredInstanceList(ObjectDef *obj)
 		}
 		if(pop)
 			ImGui::PopStyleColor();
-		if(ImGui::IsItemHovered())
+		if(ImGui::IsItemHovered()){
+			EnsureObjectInstHighlightFrame(inst);
 			inst->m_highlight = HIGHLIGHT_HOVER;
+		}
 	}
 }
 
@@ -6672,6 +6674,7 @@ uiEditorWindow(void)
 			ImGui::Selectable(obj->m_name);
 			ImGui::PopID();
 			if(ImGui::IsItemHovered()){
+				EnsureObjectInstHighlightFrame(inst);
 				inst->m_highlight = HIGHLIGHT_HOVER;
 				if(ImGui::IsMouseClicked(1))
 					inst->Deselect();
@@ -6713,8 +6716,10 @@ uiEditorWindow(void)
 
 		if(gEditorHighlightMatches)
 			for(size_t i = 0; i < gEditorFilteredInstances.size(); i++)
-				if(!gEditorFilteredInstances[i]->m_isDeleted)
+				if(!gEditorFilteredInstances[i]->m_isDeleted){
+					EnsureObjectInstHighlightFrame(gEditorFilteredInstances[i]);
 					gEditorFilteredInstances[i]->m_highlight = HIGHLIGHT_FILTER;
+				}
 
 		ImGuiListClipper clipper;
 		clipper.Begin((int)gEditorFilteredInstances.size());
@@ -6750,9 +6755,9 @@ uiEditorWindow(void)
 				}
 				if(numPops)
 					ImGui::PopStyleColor(numPops);
-				if(!inst->m_isDeleted){
-					if(ImGui::IsItemHovered())
-						inst->m_highlight = HIGHLIGHT_HOVER;
+				if(!inst->m_isDeleted && ImGui::IsItemHovered()){
+					EnsureObjectInstHighlightFrame(inst);
+					inst->m_highlight = HIGHLIGHT_HOVER;
 				}
 			}
 		}
@@ -8137,6 +8142,7 @@ uiDiffWindow(void)
 		ImGui::PopStyleColor();
 
 		if(ImGui::IsItemHovered()){
+			EnsureObjectInstHighlightFrame(inst);
 			inst->m_highlight = HIGHLIGHT_HOVER;
 			if(ImGui::IsMouseDoubleClicked(0))
 				inst->JumpTo();

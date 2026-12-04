@@ -1956,6 +1956,7 @@ rectSelectHighlightInst(ObjectInst *inst, void *data)
 	RectSelectCtx *ctx = (RectSelectCtx*)data;
 
 	if(instOverlapsScreenRect(inst, ctx->x1, ctx->y1, ctx->x2, ctx->y2)){
+		EnsureObjectInstHighlightFrame(inst);
 		if(inst->m_highlight < HIGHLIGHT_HOVER)
 			inst->m_highlight = HIGHLIGHT_HOVER;
 	}

@@ -15,6 +15,25 @@ static std::vector<InstDist> sortedInsts;
 static std::vector<InstDist> lodList;
 
 static uint16 currentScanCode;
+static uint32 currentObjectStateFrame = 1;
+
+void
+EnsureObjectInstVisibilityFrame(ObjectInst *inst)
+{
+	if(inst == nil || inst->m_visibilityStateFrame == currentObjectStateFrame)
+		return;
+	inst->m_visibilityStateFrame = currentObjectStateFrame;
+	inst->m_numChildrenRendered = 0;
+}
+
+void
+EnsureObjectInstHighlightFrame(ObjectInst *inst)
+{
+	if(inst == nil || inst->m_highlightStateFrame == currentObjectStateFrame)
+		return;
+	inst->m_highlightStateFrame = currentObjectStateFrame;
+	inst->m_highlight = HIGHLIGHT_NONE;
+}
 
 static rw::ObjPipeline *colourCodePipe;
 
@@ -103,6 +122,7 @@ static void
 AddToLodRenderList(ObjectInst *inst, float dist)
 {
 	// Highlighted objects are always visible
+	EnsureObjectInstHighlightFrame(inst);
 	if(!inst->m_selected && inst->m_highlight == 0){
 		InstDist e;
 		e.inst = inst;
@@ -125,6 +145,7 @@ SetupVisibilitySimple(ObjectInst *inst, float *distout)
 	if(obj == nil) return VIS_INVISIBLE;
 
 	// Highlighted objects are always visible
+	EnsureObjectInstHighlightFrame(inst);
 	if(!inst->m_selected && inst->m_highlight == 0){
 		if(!gNoAreaCull && inst->m_area != currentArea && inst->m_area != 13)
 			return VIS_INVISIBLE;
@@ -179,6 +200,7 @@ SetupVisibilityIII(ObjectInst *inst, float *distout)
 	if(obj == nil) return VIS_INVISIBLE;
 
 	// Highlighted objects are always visible
+	EnsureObjectInstHighlightFrame(inst);
 	if(!inst->m_selected && inst->m_highlight == 0){
 		if(!gNoAreaCull && inst->m_area != currentArea && inst->m_area != 13)
 			return VIS_INVISIBLE;
@@ -237,6 +259,7 @@ SetupVisibilitySA(ObjectInst *inst, float camdist)
 	lodinst = inst->m_lod;
 
 	// Highlighted objects are always visible
+	EnsureObjectInstHighlightFrame(inst);
 	if(!inst->m_selected && inst->m_highlight == 0){
 		if(!gNoAreaCull && inst->m_area != currentArea && inst->m_area != 13)
 			return VIS_INVISIBLE;
@@ -278,8 +301,10 @@ SetupVisibilitySA(ObjectInst *inst, float camdist)
 		return ret;
 
 	// Only visible HD children should suppress the fallback LOD.
-	if(ret == VIS_VISIBLE)
+	if(ret == VIS_VISIBLE){
+		EnsureObjectInstVisibilityFrame(lodinst);
 		lodinst->m_numChildrenRendered++;
+	}
 	if(lodinst->m_numChildren > 1){
 		AddToLodRenderList(inst, camdist);
 		return VIS_INVISIBLE;
@@ -294,6 +319,7 @@ SetupBigBuildingVisibilitySA(ObjectInst *inst, float *distout)
 	ObjectInst *lodinst;
 	float camdist;
 
+	EnsureObjectInstVisibilityFrame(inst);
 	lodinst = inst->m_lod;
 
 	camdist = TheCamera.distanceTo(inst->m_translation);
@@ -302,8 +328,10 @@ SetupBigBuildingVisibilitySA(ObjectInst *inst, float *distout)
 		// There is something to render here...
 
 		// tell LOD parent that we (or children) want to be rendered
-		if(lodinst)
+		if(lodinst){
+			EnsureObjectInstVisibilityFrame(lodinst);
 			lodinst->m_numChildrenRendered++;
+		}
 
 		if(inst->m_numChildren > 1)
 			// might still have to render this LOD,
@@ -355,6 +383,7 @@ ProcessLodList(void)
 	for(i = 0; i < numLods; i++){
 		inst = lodList[i].inst;
 		if(inst == nil) continue;
+		EnsureObjectInstVisibilityFrame(inst);
 		if(inst->m_numChildren > 0 && inst->m_numChildrenRendered == inst->m_numChildren){
 			// all children can be drawn, so don't draw the LOD
 			inst->m_numChildrenRendered = 0;
@@ -565,6 +594,7 @@ RenderInst(ObjectInst *inst)
 	gta::colourCode.blue = inst->m_id>>16 & 0xFF;
 	gta::colourCode.alpha = 255;
 
+	EnsureObjectInstHighlightFrame(inst);
 	if(inst->m_selected && inst->m_highlight < HIGHLIGHT_SELECTION)
 		inst->m_highlight = HIGHLIGHT_SELECTION;
 	highlightColor = highlightCols[inst->m_highlight];
@@ -619,6 +649,7 @@ ProcessBuilding(ObjectInst *inst)
 	if(!IsInstVisibleByIplFilter(inst))
 		return;
 	inst->m_scanCode = currentScanCode;
+	EnsureObjectInstVisibilityFrame(inst);
 	int v;
 	if(gRenderOnlyHD)
 		v = SetupVisibilitySimple(inst, &dist);
@@ -641,6 +672,7 @@ ProcessBigBuilding(ObjectInst *inst)
 	if(!IsInstVisibleByIplFilter(inst))
 		return;
 	inst->m_scanCode = currentScanCode;
+	EnsureObjectInstVisibilityFrame(inst);
 	int v;
 	if(gRenderOnlyLod)
 		v = SetupVisibilitySimple(inst, &dist);
@@ -669,10 +701,8 @@ ScanInstList(CPtrList *list, void (*f)(ObjectInst *inst))
 void
 BuildRenderList(void)
 {
-	CPtrNode *p;
-	ObjectInst *inst;
-
 	currentScanCode++;
+	if(++currentObjectStateFrame == 0) currentObjectStateFrame = 1;
 	visibleInsts.clear();
 	sortedInsts.clear();
 	lodList.clear();
@@ -718,13 +748,6 @@ BuildRenderList(void)
 //	ScanInstList(&instances, ProcessBigBuilding);
 
 	ProcessLodList();
-
-	// Reset instances
-	for(p = instances.first; p; p = p->next){
-		inst = (ObjectInst*)p->item;
-		inst->m_numChildrenRendered = 0;
-		inst->m_highlight = HIGHLIGHT_NONE;
-	}
 
 //	log("%d visible instances\n", numVisibleInsts);
 }
