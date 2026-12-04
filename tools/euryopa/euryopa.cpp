@@ -2261,6 +2261,7 @@ LoadGame(void)
 
 	if(gameIsReVC){
 		FileLoader::LoadReVCWorld();
+		debug("LoadGame: reVC world data loading returned\n");
 	}else{
 		FileLoader::LoadLevel("data/default.dat");
 		switch(gameversion){
@@ -2284,10 +2285,13 @@ LoadGame(void)
 		}
 	}
 
+	debug("LoadGame: initializing LOD lookup\n");
 	InitLodLookup();
+	debug("LoadGame: initializing object categories\n");
 	InitObjectCategories();
 	LoadFavourites();
 	// InitPreviewRenderer called lazily on first use
+	debug("LoadGame: initializing sectors\n");
 	InitSectors();
 
 	CPtrNode *p;
@@ -2298,6 +2302,7 @@ LoadGame(void)
 		InsertInstIntoSectors(inst);
 		instCount++;
 	}
+	debug("LoadGame: indexed %d instances into sectors\n", instCount);
 
 	// hide the islands
 	ObjectDef *obj;
@@ -2318,6 +2323,7 @@ LoadGame(void)
 		obj = GetObjectDef("IslandLODbeach", nil);
 		if(obj) obj->m_isHidden = true;
 	}
+	debug("LoadGame: complete (%d instances)\n", instCount);
 }
 
 static void
@@ -2621,6 +2627,8 @@ void
 Draw(void)
 {
 	static rw::RGBA clearcol = { 0x80, 0x80, 0x80, 0xFF };
+	if(frameCounter == 0)
+		debug("Draw: first frame entered\n");
 
 	CPad *pad = CPad::GetPad(0);
 	if(pad->NewState.start && pad->NewState.select){
@@ -2641,6 +2649,8 @@ Draw(void)
 	Weather::Update();
 	Timecycle::Update();
 	Timecycle::SetLights();
+	if(frameCounter == 0)
+		debug("Draw: weather and timecycle updated\n");
 
 	UpdateDayNightBalance();
 
@@ -2667,6 +2677,8 @@ Draw(void)
 	RenderRequestedObjectThumbnails();
 	RenderRequestedPrefabThumbnails();
 	rw::SetRenderState(rw::GSALPHATEST, previewGsAlphaTest);
+	if(frameCounter == 0)
+		debug("Draw: preview rendering completed\n");
 
 	Scene.camera->beginUpdate();
 
@@ -2687,6 +2699,8 @@ Draw(void)
 
 	LoadAllRequestedObjects();
 	BuildRenderList();
+	if(frameCounter == 0)
+		debug("Draw: render list built\n");
 
 	// Has to be called for highlighting some objects
 	// but also can mess with timecycle mid frame :/
@@ -2804,6 +2818,8 @@ Draw(void)
 #if defined(_WIN32) && defined(RW_D3D9)
 	RenderDetachedEditorWindows();
 #endif
+	if(frameCounter == 0)
+		debug("Draw: first frame completed\n");
 	frameCounter++;
 }
 
