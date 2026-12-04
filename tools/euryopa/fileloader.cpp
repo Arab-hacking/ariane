@@ -1655,6 +1655,14 @@ ReadReVCBpcAsset(const ReVCBpcAsset &asset, std::vector<unsigned char> &data)
 }
 
 bool
+HasReVCBpcModel(const char *name)
+{
+	if(!name || !name[0]) return false;
+	std::string key = NormalizeZipPath(name);
+	return revcBpcModels.find(key) != revcBpcModels.end();
+}
+
+bool
 ReadReVCBpcModel(const char *name, std::vector<unsigned char> &data)
 {
 	if(!name || !name[0]) return false;

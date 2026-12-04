@@ -1032,6 +1032,9 @@ RequestObject(int id)
 void
 LoadRequestedObjectBatch(int maxObjects)
 {
+	const bool deferReVCAssets = gameIsReVC && maxObjects < NUMOBJECTDEFS;
+	if(deferReVCAssets)
+		PumpReVCObjectStreaming();
 	CPtrNode *p = requestList.first;
 	int processed = 0;
 	while(p && processed < maxObjects){
@@ -1041,8 +1044,38 @@ LoadRequestedObjectBatch(int maxObjects)
 		if(id >= 0 && id < NUMOBJECTDEFS)
 			requestedObjects[id] = false;
 		ObjectDef *obj = GetObjectDef(id);
-		if(obj && !obj->IsLoaded())
+		if(obj && !obj->IsLoaded()){
+			if(deferReVCAssets && ModloaderFindOverride(obj->m_name, "dff") == nil &&
+			   FileLoader::HasReVCBpcModel(obj->m_name)){
+				int prep = PrepareReVCObjectForStreaming(id, obj->m_name);
+				if(prep == 0){
+					// A worker owns the request now; completion requeues it after
+					// its CPU assets are prepared and frame-budgeted uploads finish.
+					processed++;
+					p = next;
+					continue;
+				}
+				if(prep == 2){
+					RequestObject(id); // bounded worker queue: retry next frame
+					processed++;
+					p = next;
+					continue;
+				}
+				if(prep < 0){
+					obj->CantLoad();
+					ForgetReVCObjectPreparation(id);
+					processed++;
+					p = next;
+					continue;
+				}
+			}else{
+				// Explicit Load All operations retain their blocking semantics and
+				// supersede any deferred preparation already in flight.
+				ForgetReVCObjectPreparation(id);
+			}
 			obj->Load();
+			ForgetReVCObjectPreparation(id);
+		}
 		processed++;
 		p = next;
 	}

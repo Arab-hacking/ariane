@@ -310,7 +310,8 @@ ReadObjectModelData(ObjectDef *obj, int *size, bool *owned)
 	if(owned) *owned = false;
 	if(gameIsReVC){
 		std::vector<uint8> model;
-		if(FileLoader::ReadReVCBpcModel(obj->m_name, model)){
+		bool prepared = GetObjectDef(obj->m_id) == obj && TakePreparedReVCModel(obj->m_id, model);
+		if(!prepared && FileLoader::ReadReVCBpcModel(obj->m_name, model)){
 			br::RwFixStats stats;
 			std::string error;
 			if(!br::understandModInplace(model, stats, error, true)){
@@ -318,6 +319,8 @@ ReadObjectModelData(ObjectDef *obj, int *size, bool *owned)
 				return nil;
 			}
 			if(!error.empty()) log("reVC: .mod %s: %s\n", obj->m_name, error.c_str());
+		}
+		if(!model.empty()){
 			uint8 *buffer = (uint8*)malloc(model.size());
 			if(buffer == nil) return nil;
 			memcpy(buffer, model.data(), model.size());

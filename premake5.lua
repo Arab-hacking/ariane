@@ -295,6 +295,8 @@ project "euryopa"
 		        path.join(Librw, "skeleton/imgui/backends/imgui_impl_dx9.cpp") }
 		includedirs { path.join(Librw, "skeleton/imgui") }
 		links { "dwmapi" }
+	filter { "system:linux" }
+		links { "pthread" }
 	filter {}
 	includedirs { "tools/euryopa" }
 	files { "tools/euryopa/minilzo/minilzo.c", "tools/euryopa/miniz/miniz_tinfl.c",

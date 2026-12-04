@@ -2,6 +2,7 @@
 #include "modloader.h"
 #include "revc/brtex.h"
 #include <map>
+#include <set>
 #include <string>
 
 static TxdDef txdlist[NUMTEXDICTS];
@@ -16,8 +17,11 @@ static rw::TexDictionary *revcBpcTextureDictionary;
 // each lookup/duplicate check stays O(log n), instead of rescanning every
 // already-uploaded texture for every material in a large streamed scene.
 static std::map<std::string, rw::Texture*> revcBpcTexturesByName;
+static std::set<std::string> revcBpcUnavailableTextures;
 
 rw::TexDictionary *defaultTxd;
+
+static bool ReadTxdFromBuffer(TxdDef *td, uint8 *buffer, int size, const char *sourcePath, rw::TexDictionary **outTxd);
 
 static std::string
 ReVCBpcTextureKey(const char *name)
@@ -37,6 +41,56 @@ FindReVCBpcTexture(const char *name)
 		return nil;
 	std::map<std::string, rw::Texture*>::const_iterator it = revcBpcTexturesByName.find(ReVCBpcTextureKey(name));
 	return it == revcBpcTexturesByName.end() ? nil : it->second;
+}
+
+bool
+IsReVCBpcTextureLoaded(const char *name)
+{
+	return FindReVCBpcTexture(name) != nil;
+}
+
+void
+MarkReVCBpcTextureUnavailable(const char *name)
+{
+	if(name != nil && name[0] != '\0')
+		revcBpcUnavailableTextures.insert(ReVCBpcTextureKey(name));
+}
+
+bool
+InstallReVCBpcTexture(const char *name, const uint8 *txdBytes, size_t size)
+{
+	if(name == nil || name[0] == '\0' || txdBytes == nil || size == 0 || size > 0x7FFFFFFFu)
+		return false;
+	if(FindReVCBpcTexture(name))
+		return true;
+	TxdDef temp;
+	memset(&temp, 0, sizeof(temp));
+	strncpy(temp.name, "revc_bpc", sizeof(temp.name)-1);
+	rw::TexDictionary *source = nil;
+	if(!ReadTxdFromBuffer(&temp, (uint8*)txdBytes, (int)size, "common.bpc prepared texture", &source) || source == nil)
+		return false;
+	if(revcBpcTextureDictionary == nil)
+		revcBpcTextureDictionary = rw::TexDictionary::create();
+	if(revcBpcTextureDictionary == nil){
+		source->destroy();
+		return false;
+	}
+	bool installed = false;
+	while(!source->textures.isEmpty()){
+		rw::Texture *tex = rw::Texture::fromDict(source->textures.link.next);
+		source->remove(tex);
+		if(FindReVCBpcTexture(tex->name))
+			tex->destroy();
+		else{
+			revcBpcTextureDictionary->addFront(tex);
+			revcBpcTexturesByName[ReVCBpcTextureKey(tex->name)] = tex;
+			installed = true;
+		}
+	}
+	source->destroy();
+	if(installed)
+		revcBpcUnavailableTextures.erase(ReVCBpcTextureKey(name));
+	return installed || FindReVCBpcTexture(name) != nil;
 }
 
 static rw::Texture*
@@ -183,45 +237,28 @@ LoadReVCBpcTexture(const char *requestedName)
 {
 	if(!gameIsReVC || requestedName == nil || requestedName[0] == '\0')
 		return;
-	if(FindReVCBpcTexture(requestedName))
+	if(FindReVCBpcTexture(requestedName) ||
+	   revcBpcUnavailableTextures.find(ReVCBpcTextureKey(requestedName)) != revcBpcUnavailableTextures.end())
 		return;
 	std::vector<uint8> bytes;
 	std::string name;
-	if(!FileLoader::ReadReVCBpcTextureByName(requestedName, bytes, name) || bytes.empty())
+	if(!FileLoader::ReadReVCBpcTextureByName(requestedName, bytes, name) || bytes.empty()){
+		MarkReVCBpcTextureUnavailable(requestedName);
 		return;
+	}
 	brtex::Texture texture;
 	std::string error;
 	if(!brtex::parseBtx(bytes.data(), bytes.size(), texture, &error)){
 		log("reVC: failed to parse .btx texture %s: %s\n", requestedName, error.c_str());
+		MarkReVCBpcTextureUnavailable(requestedName);
 		return;
 	}
 	texture.name = name;
 	std::vector<brtex::Texture> textures;
 	textures.push_back(std::move(texture));
 	std::vector<uint8> txdBytes = brtex::buildTxd(textures, true);
-	if(txdBytes.empty() || txdBytes.size() > 0x7FFFFFFFu)
-		return;
-	TxdDef temp;
-	memset(&temp, 0, sizeof(temp));
-	strncpy(temp.name, "revc_bpc", sizeof(temp.name)-1);
-	rw::TexDictionary *source = nil;
-	if(!ReadTxdFromBuffer(&temp, txdBytes.data(), (int)txdBytes.size(), "common.bpc texture", &source) || source == nil)
-		return;
-	if(revcBpcTextureDictionary == nil)
-		revcBpcTextureDictionary = rw::TexDictionary::create();
-	if(revcBpcTextureDictionary){
-		while(!source->textures.isEmpty()){
-			rw::Texture *tex = rw::Texture::fromDict(source->textures.link.next);
-			source->remove(tex);
-			if(FindReVCBpcTexture(tex->name))
-				tex->destroy();
-			else{
-				revcBpcTextureDictionary->addFront(tex);
-				revcBpcTexturesByName[ReVCBpcTextureKey(tex->name)] = tex;
-			}
-		}
-	}
-	source->destroy();
+	if(txdBytes.empty() || !InstallReVCBpcTexture(name.c_str(), txdBytes.data(), txdBytes.size()))
+		MarkReVCBpcTextureUnavailable(name.c_str());
 }
 
 void

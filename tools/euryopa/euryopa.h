@@ -563,6 +563,13 @@ bool BuildModloaderImageEntryExportPath(int i, char *dst, size_t size);
 void RequestObject(int id);
 void LoadRequestedObjectBatch(int maxObjects);
 void LoadAllRequestedObjects(void);
+int PrepareReVCObjectForStreaming(int id, const char *name);
+void PumpReVCObjectStreaming(void);
+bool TakePreparedReVCModel(int id, std::vector<uint8> &bytes);
+void ForgetReVCObjectPreparation(int id);
+bool IsReVCBpcTextureLoaded(const char *name);
+void MarkReVCBpcTextureUnavailable(const char *name);
+bool InstallReVCBpcTexture(const char *name, const uint8 *txdBytes, size_t size);
 
 
 struct TxdDef
@@ -1073,6 +1080,7 @@ struct DatDesc
 char *LoadLine(FILE *f);
 void LoadLevel(const char *filename);
 void LoadReVCWorld(void);
+bool HasReVCBpcModel(const char *name);
 bool ReadReVCBpcModel(const char *name, std::vector<uint8> &data);
 bool ReadReVCBpcTextureByName(const char *requestedName, std::vector<uint8> &data, std::string &name);
 void LoadObjectTypes(const char *filename);

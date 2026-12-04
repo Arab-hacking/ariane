@@ -90,11 +90,32 @@ class ReVCBpcStreamingTests(unittest.TestCase):
         self.assertIn("ReadReVCBpcTextureByName", body)
         self.assertIn("brtex::parseBtx", body)
         self.assertIn("brtex::buildTxd", body)
-        self.assertIn("revcBpcTextureDictionary->addFront", body)
+        install = function_body(source, "InstallReVCBpcTexture(const char *name")
+        self.assertIn("ReadTxdFromBuffer", install)
+        self.assertIn("revcBpcTextureDictionary->addFront", install)
         self.assertIn("revcBpcTexturesByName", source)
         find_cb = function_body(source, "TxdStoreFindCB(const char *name)")
         self.assertIn("FindReVCBpcTexture(name)", find_cb)
         self.assertNotIn("FindTextureCaseInsensitive(revcBpcTextureDictionary", source)
+
+    def test_revc_cpu_assets_are_prepared_off_thread_and_uploaded_incrementally(self):
+        source = (ROOT / "tools/euryopa/revcassetstream.cpp").read_text()
+        worker = function_body(source, "WorkResult Run(const WorkItem &item)")
+        pump = function_body(source, "PumpReVCObjectStreaming(void)")
+        cdimage = (ROOT / "tools/euryopa/cdimage.cpp").read_text()
+        batch = function_body(cdimage, "LoadRequestedObjectBatch(int maxObjects)")
+
+        self.assertIn("std::thread", source)
+        self.assertIn("FileLoader::ReadReVCBpcModel", worker)
+        self.assertIn("br::understandModInplace", worker)
+        self.assertIn("brtex::parseBtx", worker)
+        self.assertIn("brtex::buildTxd", worker)
+        self.assertIn("InstallReVCBpcTexture", pump)
+        self.assertIn("one GPU-facing RenderWare TXD load per frame", pump)
+        self.assertIn("PumpReVCObjectStreaming", batch)
+        self.assertIn("PrepareReVCObjectForStreaming", batch)
+        self.assertIn("FileLoader::HasReVCBpcModel", batch)
+        self.assertIn("maxObjects < NUMOBJECTDEFS", batch)
 
     def test_config_manifests_drive_mesh_and_texture_archive_indexes(self):
         source = (ROOT / "tools/euryopa/fileloader.cpp").read_text()
