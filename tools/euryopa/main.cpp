@@ -4,6 +4,7 @@
 #include "telemetry.h"
 #include "modloader.h"
 #include <stdlib.h>
+#include <time.h>
 
 #ifdef _WIN32
 #include <direct.h>
@@ -29,6 +30,8 @@ rw::Light *pAmbient, *pDirect;
 rw::Texture *whiteTex;
 static char gHotReloadTracePath[1024];
 static char gImGuiIniPath[1024];
+static FILE *gDebugLogFile;
+static bool gDebugLogInitialized;
 
 #ifdef _WIN32
 static const char *RESTART_PARENT_PID_ARG = "--ariane-restart-parent-pid";
@@ -166,15 +169,78 @@ EnsureDirectoryTree(const char *path)
 #endif
 }
 
-// TODO: print to log as well
+static FILE *
+GetDebugLogFile(void)
+{
+	if(!gDebugLogInitialized){
+		gDebugLogInitialized = true;
+#ifdef _WIN32
+		char editorRoot[1024];
+		char logPath[1200];
+		if(GetEditorRootDirectory(editorRoot, sizeof(editorRoot)) &&
+		   BuildPath(logPath, sizeof(logPath), editorRoot, "debug.log"))
+			gDebugLogFile = fopen(logPath, "a");
+#endif
+		if(gDebugLogFile == nil)
+			gDebugLogFile = fopen("debug.log", "a");
+		if(gDebugLogFile){
+
+			time_t now = time(nil);
+			struct tm *local = localtime(&now);
+			char timestamp[32] = "unknown time";
+			if(local)
+				strftime(timestamp, sizeof(timestamp), "%Y-%m-%d %H:%M:%S", local);
+			fprintf(gDebugLogFile, "\n[%s] --- Ariane started ---\n", timestamp);
+			fflush(gDebugLogFile);
+		}
+	}
+	return gDebugLogFile;
+}
+
+static void
+AddLogWindowMessage(const char *fmt, ...)
+{
+	va_list args;
+	va_start(args, fmt);
+	addToLogWindow(fmt, args);
+	va_end(args);
+}
+
+static void
+WriteLogMessage(FILE *console, const char *fmt, va_list args, bool addWindow)
+{
+	char message[8192];
+	vsnprintf(message, sizeof(message), fmt, args);
+
+	if(console){
+		fputs(message, console);
+		fflush(console);
+	}
+	FILE *file = GetDebugLogFile();
+	if(file){
+		time_t now = time(nil);
+		struct tm *local = localtime(&now);
+		char timestamp[32] = "unknown time";
+		if(local)
+			strftime(timestamp, sizeof(timestamp), "%Y-%m-%d %H:%M:%S", local);
+		fprintf(file, "[%s] %s", timestamp, message);
+		fflush(file);
+	}
+	if(addWindow)
+		AddLogWindowMessage("%s", message);
+}
+
 void
 panic(const char *fmt, ...)
 {
+	char message[8192];
 	va_list ap;
 	va_start(ap, fmt);
-	fprintf(stderr, "error: ");
-	vfprintf(stderr, fmt, ap);
-	fprintf(stderr, "\n");
+	vsnprintf(message, sizeof(message), fmt, ap);
+	va_end(ap);
+	fprintf(stderr, "error: %s\n", message);
+	va_start(ap, fmt);
+	WriteLogMessage(nil, "error: %s\n", ap, false);
 	va_end(ap);
 	exit(1);
 }
@@ -184,21 +250,16 @@ debug(const char *fmt, ...)
 {
 	va_list ap;
 	va_start(ap, fmt);
-	vfprintf(stdout, fmt, ap);
-	addToLogWindow(fmt, ap);
-	fflush(stdout);
+	WriteLogMessage(stdout, fmt, ap, true);
 	va_end(ap);
 }
 
-// TODO: do something fancy
 void
 log(const char *fmt, ...)
 {
 	va_list ap;
 	va_start(ap, fmt);
-	vfprintf(stdout, fmt, ap);
-	addToLogWindow(fmt, ap);
-	fflush(stdout);
+	WriteLogMessage(stdout, fmt, ap, true);
 	va_end(ap);
 }
 
@@ -659,6 +720,8 @@ Init(void)
 
 	if(!SetEditorWorkingDirectory())
 		debug("warning: couldn't set working directory to editor root\n");
+	debug("Ariane %s (%s) startup; debug log: debug.log\n",
+	      ARIANE_VERSION, ARIANE_CHANNEL_DISPLAY);
 }
 
 bool
