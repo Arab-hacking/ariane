@@ -310,7 +310,7 @@ ReadObjectModelData(ObjectDef *obj, int *size, bool *owned)
 	if(owned) *owned = false;
 	if(gameIsReVC){
 		std::vector<uint8> model;
-		if(ReadReVCBpcModel(obj->m_name, model)){
+		if(FileLoader::ReadReVCBpcModel(obj->m_name, model)){
 			br::RwFixStats stats;
 			std::string error;
 			if(!br::understandModInplace(model, stats, error, true)){

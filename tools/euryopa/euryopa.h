@@ -6,6 +6,7 @@
 #include <skeleton.h>
 #include "imgui/ImGuizmo.h"
 #include <vector>
+#include <string>
 #include <string.h>
 #include <ctype.h>
 #include <assert.h>

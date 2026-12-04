@@ -161,7 +161,7 @@ LoadReVCBpcTexture(const char *requestedName)
 		return;
 	std::vector<uint8> bytes;
 	std::string name;
-	if(!ReadReVCBpcTextureByName(requestedName, bytes, name) || bytes.empty())
+	if(!FileLoader::ReadReVCBpcTextureByName(requestedName, bytes, name) || bytes.empty())
 		return;
 	brtex::Texture texture;
 	std::string error;
