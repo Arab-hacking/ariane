@@ -184,10 +184,10 @@ extern float gWetRoadEffect;
 extern float gNeoLightMapStrength;
 
 
-// These don't necessarily match the game's values, roughly double of SA PC
+// ReVC custom content uses model IDs above the original III/VC range.
 enum {
 	MODELNAMELEN = 30,
-	NUMOBJECTDEFS = 40000,
+	NUMOBJECTDEFS = 200000,
 	NUMTEXDICTS = 10000,
 	NUMCOLS = 510,
 	NUMSCENES = 80,

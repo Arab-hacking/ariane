@@ -194,7 +194,7 @@ LoadObject(char *line)
 	// III/VC multi-atomic form when the apparent draw distance is below 4.
 	// Stories Map Converter output relies on this compatibility behavior.
 	n = sscanf(line, "%d %s %s %f %d", &id, model, txd, dist, &flags);
-	if(gameversion == GAME_SA && n >= 4 && dist[0] >= 4.0f){
+	if((gameversion == GAME_SA || gameIsReVC) && n >= 4 && dist[0] >= 4.0f){
 		if(n == 4){
 			// Some mods leave editor notes where the flags field should be.
 			flags = 0;

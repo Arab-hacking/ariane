@@ -45,6 +45,14 @@ class ReVCBpcStreamingTests(unittest.TestCase):
         self.assertIn("ApplyReVCBpcXor(dataOffset", extract)
         self.assertIn("tinfl_decompress_mem_to_mem", extract)
 
+    def test_revc_ide_uses_its_draw_distance_format_and_extended_model_ids(self):
+        source = (ROOT / "tools/euryopa/fileloader.cpp").read_text()
+        load_object = function_body(source, "LoadObject(char *line)")
+        header = (ROOT / "tools/euryopa/euryopa.h").read_text()
+
+        self.assertIn("gameversion == GAME_SA || gameIsReVC", load_object)
+        self.assertIn("NUMOBJECTDEFS = 200000", header)
+
     def test_mod_is_decrypted_and_normalized_before_rw_stream_read(self):
         source = (ROOT / "tools/euryopa/objectdef.cpp").read_text()
         body = function_body(source, "ReadObjectModelData(ObjectDef *obj")
