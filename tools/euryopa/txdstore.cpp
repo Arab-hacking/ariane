@@ -1,6 +1,8 @@
 #include "euryopa.h"
 #include "modloader.h"
 #include "revc/brtex.h"
+#include <map>
+#include <string>
 
 static TxdDef txdlist[NUMTEXDICTS];
 static int numTxds;
@@ -10,8 +12,32 @@ static const char *txdLookupObjectName;
 static int txdLookupSlot = -1;
 static int missingTextureWarnings;
 static rw::TexDictionary *revcBpcTextureDictionary;
+// The BPC dictionary grows as textures are requested. Keep a name index so
+// each lookup/duplicate check stays O(log n), instead of rescanning every
+// already-uploaded texture for every material in a large streamed scene.
+static std::map<std::string, rw::Texture*> revcBpcTexturesByName;
 
 rw::TexDictionary *defaultTxd;
+
+static std::string
+ReVCBpcTextureKey(const char *name)
+{
+	std::string key = name ? name : "";
+	for(size_t i = 0; i < key.size(); i++){
+		unsigned char c = (unsigned char)key[i];
+		if(c >= 'A' && c <= 'Z') key[i] = (char)(c - 'A' + 'a');
+	}
+	return key;
+}
+
+static rw::Texture*
+FindReVCBpcTexture(const char *name)
+{
+	if(name == nil || name[0] == '\0')
+		return nil;
+	std::map<std::string, rw::Texture*>::const_iterator it = revcBpcTexturesByName.find(ReVCBpcTextureKey(name));
+	return it == revcBpcTexturesByName.end() ? nil : it->second;
+}
 
 static rw::Texture*
 FindTextureCaseInsensitive(rw::TexDictionary *txd, const char *name)
@@ -157,7 +183,7 @@ LoadReVCBpcTexture(const char *requestedName)
 {
 	if(!gameIsReVC || requestedName == nil || requestedName[0] == '\0')
 		return;
-	if(revcBpcTextureDictionary && FindTextureCaseInsensitive(revcBpcTextureDictionary, requestedName))
+	if(FindReVCBpcTexture(requestedName))
 		return;
 	std::vector<uint8> bytes;
 	std::string name;
@@ -187,10 +213,12 @@ LoadReVCBpcTexture(const char *requestedName)
 		while(!source->textures.isEmpty()){
 			rw::Texture *tex = rw::Texture::fromDict(source->textures.link.next);
 			source->remove(tex);
-			if(FindTextureCaseInsensitive(revcBpcTextureDictionary, tex->name))
+			if(FindReVCBpcTexture(tex->name))
 				tex->destroy();
-			else
+			else{
 				revcBpcTextureDictionary->addFront(tex);
+				revcBpcTexturesByName[ReVCBpcTextureKey(tex->name)] = tex;
+			}
 		}
 	}
 	source->destroy();
@@ -387,8 +415,10 @@ TxdStoreFindCB(const char *name)
 		if(tex) return tex;
 		txd = *PLUGINOFFSET(rw::TexDictionary*, txd, txdStoreOffset);
 	}
+	tex = FindReVCBpcTexture(name);
+	if(tex) return tex;
 	LoadReVCBpcTexture(name);
-	tex = FindTextureCaseInsensitive(revcBpcTextureDictionary, name);
+	tex = FindReVCBpcTexture(name);
 	if(tex) return tex;
 	LogMissingTexture(name);
 	return nil;

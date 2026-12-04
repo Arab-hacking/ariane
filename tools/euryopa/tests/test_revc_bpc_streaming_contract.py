@@ -91,6 +91,10 @@ class ReVCBpcStreamingTests(unittest.TestCase):
         self.assertIn("brtex::parseBtx", body)
         self.assertIn("brtex::buildTxd", body)
         self.assertIn("revcBpcTextureDictionary->addFront", body)
+        self.assertIn("revcBpcTexturesByName", source)
+        find_cb = function_body(source, "TxdStoreFindCB(const char *name)")
+        self.assertIn("FindReVCBpcTexture(name)", find_cb)
+        self.assertNotIn("FindTextureCaseInsensitive(revcBpcTextureDictionary", source)
 
     def test_config_manifests_drive_mesh_and_texture_archive_indexes(self):
         source = (ROOT / "tools/euryopa/fileloader.cpp").read_text()
